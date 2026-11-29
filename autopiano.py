@@ -109,6 +109,65 @@ COLORES_DEFAULT = {
     "Avisos y resaltes": "#ffe066",
 }
 
+# --- v4.30: superficies fijas de la interfaz (SÓLO visual) --------------
+# Ninguno de estos tonos coincide con los de COLORES_DEFAULT: así el
+# barrido de _aplicar_colores no los pisa y la paleta del usuario sigue
+# mandando sobre lo suyo.
+UI_ACENTO = "#3b5f7d"     # fondo de las acciones principales
+UI_NEUTRO = "#3a3a42"     # fondo neutro de botones
+UI_PELIGRO = "#8b3a3a"    # fondo de lo destructivo (rojo de Detener)
+UI_TEXTO = "#f0f0f4"      # texto claro sobre esos fondos
+UI_SEPARADOR = "#4a4a52"  # filetes finos entre secciones
+UI_ANILLO = "#7ec8ff"     # anillo de foco de los campos / acento frío
+UI_PASTILLA = "#31313a"   # pastilla del mensaje de estado
+
+
+def _realce(hex_color, paso=0.18):
+    """v4.30 (sólo visual): un tono más claro —o más oscuro si el color
+    ya es claro— del mismo color. Sirve de realce al pasar el mouse.
+    Devuelve '#rrggbb' o None si el color no es hexagonal."""
+    try:
+        s = str(hex_color).strip().lstrip("#")
+        if len(s) != 6:
+            return None
+        r, g, b = (int(s[i:i + 2], 16) for i in (0, 2, 4))
+    except (TypeError, ValueError):
+        return None
+    if (r * 299 + g * 587 + b * 114) / 1000.0 < 128:
+        r, g, b = (min(255, int(c + (255 - c) * paso)) for c in (r, g, b))
+    else:
+        r, g, b = (max(0, int(c * (1 - paso))) for c in (r, g, b))
+    return "#%02x%02x%02x" % (r, g, b)
+
+
+def _alegrar_botones(widget):
+    """v4.30 (SÓLO visual): manita y realce al pasar el mouse en cada
+    botón y casilla. No toca bg, fg, text ni state: nada funcional."""
+    pila = [widget]
+    while pila:
+        w = pila.pop()
+        try:
+            pila.extend(w.winfo_children())
+        except tk.TclError:
+            continue
+        if not isinstance(w, (tk.Button, tk.Checkbutton)):
+            continue
+        try:
+            hov = _realce(str(w.cget("bg")))
+            if hov and str(w.cget("activebackground")) != hov:
+                w.configure(activebackground=hov)
+            # el texto del realce es el mismo que el normal. Las casillas
+            # definen su propio activeforeground (acento) y NO se toca.
+            if isinstance(w, tk.Button):
+                fg = str(w.cget("fg"))
+                if str(w.cget("activeforeground")) != fg:
+                    w.configure(activeforeground=fg)
+            if not str(w.cget("cursor")):
+                w.configure(cursor="hand2")
+        except tk.TclError:
+            pass
+
+
 # Configuración que se guarda en autopiano_settings.json
 DEFAULT_SETTINGS = {
     "speed": 1.0,          # multiplicador de velocidad
@@ -129,6 +188,66 @@ DEFAULT_SETTINGS = {
     "compacto_fantasma": False,  # 📌 barra compacta: oculta si el mouse
                                 # no está cerca (invisible al transmitir)
 }
+_DWM_LISTO = False
+
+
+def _entry_oscuro(root):
+    """Tonos por defecto de los cuadros de texto (tk.Entry).
+
+    En los diálogos (Ajustes, Analizar video, Buscar notas, Comunidad) los
+    Entry nacían blancos: eran lo único claro de la app oscura. Al ser un
+    DEFAULT de Tk, cada Entry nuevo sale oscuro sin tocar su creación, y
+    si el widget pide un color a mano, manda el suyo (como el buscador)."""
+    for opt, val in (("*Entry.Background", "#1e1e1e"),
+                     ("*Entry.Foreground", "#e8e8e8"),
+                     ("*Entry.InsertBackground", "#ffe066"),
+                     ("*Entry.SelectBackground", "#4a6da7"),
+                     ("*Entry.SelectForeground", "#ffffff")):
+        try:
+            root.option_add(opt, val)
+        except tk.TclError:
+            pass
+
+
+def _titulo_oscuro(win, _intento=0):
+    """Pone la barra de la ventana en oscuro (Windows 10 1803+ / 11).
+
+    Sólo estética: la app es oscura y la barra blanca del sistema era lo
+    único que rompía el conjunto. Si el sistema no lo soporta (o algo
+    falla), sigue todo igual — nunca rompe la ventana.
+
+    El marco nativo ("TkTopLevel") sólo aparece cuando la ventana se
+    mapea; mientras no exista, se reintenta en 200 ms."""
+    global _DWM_LISTO
+    try:
+        import ctypes
+        import ctypes.wintypes as wt
+        user32 = ctypes.windll.user32
+        dwm = ctypes.windll.dwmapi
+        if not _DWM_LISTO:
+            # sin argtypes/restype, en 64 bits el HWND se trunca y DWM
+            # responde E_HANDLE (0x80070006)
+            user32.GetParent.argtypes = [wt.HWND]
+            user32.GetParent.restype = wt.HWND
+            dwm.DwmSetWindowAttribute.argtypes = [wt.HWND, wt.DWORD,
+                                                  ctypes.c_void_p, wt.DWORD]
+            dwm.DwmSetWindowAttribute.restype = ctypes.c_long
+            _DWM_LISTO = True
+        padre = user32.GetParent(win.winfo_id())
+        if not padre:
+            if _intento < 15:          # hasta ~3 s esperando que se mapee
+                win.after(200, lambda: _titulo_oscuro(win, _intento + 1))
+            return False
+        for attr in (20, 27):          # 20 = Win10 1803+ · 27 = Win11
+            v = ctypes.c_int(1)
+            if dwm.DwmSetWindowAttribute(padre, attr, ctypes.byref(v),
+                                         ctypes.sizeof(v)) == 0:
+                return True
+    except Exception:
+        pass
+    return False
+
+
 VIDEO_TMP = os.path.join(tempfile.gettempdir(), "autopiano_video")
 
 LEGENDA = """♻ Reiniciar app — si cambiaste algo del
@@ -1750,6 +1869,8 @@ def _dialogo_activacion(root, motivo=""):
     import threading
     win = tk.Toplevel(root)
     win.title("Activar AutoPiano")
+    _titulo_oscuro(win)
+    _entry_oscuro(root)
     win.geometry("560x540")
     win.configure(bg="#2b2b2b")
     win.grab_set()
@@ -1966,6 +2087,7 @@ def _dialogo_activacion(root, motivo=""):
     win.protocol("WM_DELETE_WINDOW", salir)
     entrada.focus_set()
     entrada.select_range(len(CLAVE_PREFIJO) + 1, "end")
+    _alegrar_botones(win)      # v4.30: manita + realce (sólo visual)
     win.wait_window()
     return resultado["ok"]
 
@@ -2072,13 +2194,14 @@ def _posicion_mouse():
 
 
 class AutoPianoApp:
-    VERSION = "4.29"   # bump al hacer cambios: se ve en el título de la ventana
+    VERSION = "4.30"   # bump al hacer cambios: se ve en el título de la ventana
 
     def __init__(self, root: tk.Tk):
         self.root = root
         root.title(f"AutoPiano Roblox  ·  v{self.VERSION}")
-        root.geometry("960x640")
+        root.geometry("1140x680")   # v4.30: 960 no alcanzaba para los 3 paneles
         root.minsize(860, 620)   # debajo de esto se recortarían opciones
+        _titulo_oscuro(root)     # barra de título en oscuro (sólo estética)
         root.configure(bg="#2b2b2b")
         try:
             self._icono_img = self._icono_piano()   # referencia viva
@@ -2090,6 +2213,7 @@ class AutoPianoApp:
 
         # --- estado de reproducción --------------------------------------
         self.groups = []
+        self.group_spans = []   # v4.30: (inicio, fin) en chars de cada grupo
         self.pos = 0
         self.playing = False
         self.paused = False
@@ -2301,12 +2425,42 @@ class AutoPianoApp:
         return img
 
     def _build_ui(self):
+        _entry_oscuro(self.root)   # Entry de los diálogos en tono oscuro
         style = ttk.Style()
         try:
             style.theme_use("clam")
         except tk.TclError:
             pass
         style.configure("TButton", padding=6)
+        # --- v4.30: barras, progreso, combo, escala y tabla en tono oscuro
+        style.configure("Vertical.TScrollbar",
+                        background="#4a4a52", troughcolor="#232326",
+                        bordercolor="#232326", arrowcolor="#b9b9c2",
+                        relief="flat", borderwidth=0)
+        style.configure("TProgressbar",
+                        troughcolor="#232326", bordercolor="#232326",
+                        background=UI_ANILLO, relief="flat", thickness=8)
+        style.configure("TCombobox",
+                        fieldbackground="#1e1e1e", background="#1e1e1e",
+                        foreground="#e8e8e8", arrowcolor="#b9b9c2",
+                        padding=3)
+        style.map("TCombobox",
+                  background=[("readonly", "#1e1e1e")],
+                  fieldbackground=[("readonly", "#1e1e1e")],
+                  foreground=[("readonly", "#e8e8e8")])
+        style.configure("TCheckbutton", background="#2b2b2b",
+                        foreground="#cccccc", font=("Segoe UI", 10))
+        style.configure("Horizontal.TScale",
+                        background="#2b2b2b", troughcolor="#1e1e1e")
+        style.configure("Treeview", background="#1e1e1e",
+                        foreground="#e8e8e8", fieldbackground="#1e1e1e",
+                        rowheight=26, font=("Segoe UI", 9))
+        style.configure("Treeview.Heading", background="#3a3a42",
+                        foreground="#f0f0f4", relief="flat",
+                        font=("Segoe UI", 9, "bold"))
+        style.map("Treeview",
+                  background=[("selected", "#4a6da7")],
+                  foreground=[("selected", "#ffffff")])
 
         # ---------- panel izquierdo: lista de partituras ------------------
         left = tk.Frame(self.root, bg="#2b2b2b")
@@ -2320,7 +2474,8 @@ class AutoPianoApp:
         search = tk.Entry(left, textvariable=self.search_var, bg="#1e1e1e",
                           fg="#e8e8e8", insertbackground="#ffe066",
                           font=("Segoe UI", 9), relief="flat",
-                          highlightthickness=1, highlightbackground="#444444")
+                          highlightthickness=1, highlightbackground="#444444",
+                          highlightcolor=UI_ANILLO)
         search.pack(fill="x", pady=(2, 4))
         search.bind("<KeyRelease>", lambda e: self._refresh_list(keep=None))
 
@@ -2364,41 +2519,53 @@ class AutoPianoApp:
         self.listbox.bind("<B1-Motion>", self._dnd_motion)
         self.listbox.bind("<ButtonRelease-1>", self._dnd_release)
 
+        # v4.30: filete + botones en una escala coherente (antes cada uno
+        # tenía un color distinto). El realce al pasar el mouse lo agrega
+        # _alegrar_botones al final de _build_ui.
+        tk.Frame(left, bg=UI_SEPARADOR, height=1).pack(fill="x",
+                                                      pady=(6, 4))
         btns = tk.Frame(left, bg="#2b2b2b")
-        btns.pack(fill="x", pady=6)
-        tk.Button(btns, text="🎥 Analizar video", command=self._analyze_video_dialog,
-                  bg="#3a5a7d", fg="white", relief="flat", padx=8,
-                  font=("Segoe UI", 10, "bold")).pack(fill="x", pady=2)
+        btns.pack(fill="x", pady=(0, 4))
+        est = dict(fg=UI_TEXTO, relief="flat", padx=8, pady=3,
+                   font=("Segoe UI", 9, "bold"))
+        tk.Button(btns, text="🎥 Analizar video",
+                  command=self._analyze_video_dialog,
+                  bg=UI_ACENTO, **est).pack(fill="x", pady=2)
         tk.Button(btns, text="🌐 Buscar notas en la web",
                   command=self._buscar_notas_dialog,
-                  bg="#2f6b5a", fg="white", relief="flat", padx=8,
-                  font=("Segoe UI", 10, "bold")).pack(fill="x", pady=2)
+                  bg=UI_ACENTO, **est).pack(fill="x", pady=2)
         tk.Button(btns, text="📈 Récords", command=self._records_dialog,
-                  bg="#6b4a2b", fg="white", relief="flat", padx=8,
-                  font=("Segoe UI", 10, "bold")).pack(fill="x", pady=2)
+                  bg=UI_ACENTO, **est).pack(fill="x", pady=2)
         tk.Button(btns, text="🌍 Comunidad", command=self._comunidad_dialog,
-                  bg="#2f5a6b", fg="white", relief="flat", padx=8,
-                  font=("Segoe UI", 10, "bold")).pack(fill="x", pady=2)
+                  bg=UI_ACENTO, **est).pack(fill="x", pady=2)
         tk.Button(btns, text="☁️ Mi nube", command=self._nube_dialog,
-                  bg="#4a4a8a", fg="white", relief="flat", padx=8,
-                  font=("Segoe UI", 10, "bold")).pack(fill="x", pady=2)
+                  bg=UI_ACENTO, **est).pack(fill="x", pady=2)
         tk.Button(btns, text="📤 Exportar a .txt", command=self._export_txt,
-                  bg="#555555", fg="white", relief="flat").pack(fill="x", pady=2)
+                  bg=UI_NEUTRO, **est).pack(fill="x", pady=2)
         tk.Button(btns, text="💾 Respaldo total", command=self._backup_all,
-                  bg="#4a4a8a", fg="white", relief="flat").pack(fill="x", pady=2)
-        tk.Button(btns, text="📥 Restaurar respaldo", command=self._restore_backup,
-                  bg="#4a4a8a", fg="white", relief="flat").pack(fill="x", pady=2)
+                  bg=UI_NEUTRO, **est).pack(fill="x", pady=2)
+        tk.Button(btns, text="📥 Restaurar respaldo",
+                  command=self._restore_backup,
+                  bg=UI_NEUTRO, **est).pack(fill="x", pady=2)
         tk.Button(btns, text="🗑 Eliminar", command=self._delete_score,
-                  bg="#8b3a3a", fg="white", relief="flat").pack(fill="x", pady=2)
+                  bg=UI_PELIGRO, **est).pack(fill="x", pady=2)
         tk.Button(btns, text="📂 Secciones…", command=self._dialogo_secciones,
-                  bg="#6b4a2b", fg="white", relief="flat").pack(fill="x", pady=2)
+                  bg=UI_NEUTRO, **est).pack(fill="x", pady=2)
         tk.Button(btns, text="🎨 Colores", command=self._dialogo_colores,
-                  bg="#3a3a6d", fg="white", relief="flat").pack(fill="x", pady=2)
+                  bg=UI_NEUTRO, **est).pack(fill="x", pady=2)
         tk.Button(btns, text="📌 Modo compacto", command=self._compacto_abrir,
-                  bg="#2f5a4e", fg="white", relief="flat").pack(fill="x", pady=2)
+                  bg=UI_NEUTRO, **est).pack(fill="x", pady=2)
 
         # ---------- panel central: pizarrón interactivo --------------------
         center = tk.Frame(self.root, bg="#8b5a2b")
+        # v4.30 (bug): el panel derecho se empaceta ANTES que el centro.
+        # El packer reparte en orden de empaquetado: el centro pide 903 px
+        # y lleva expand=True, así que si va primero se queda con TODO el
+        # ancho y "outer" recibe 0 px → Ajustes / estado / guía nunca se
+        # veían (passaba en el v4.29 original: 167+903+250 = 1352 > 960).
+        outer = tk.Frame(self.root, bg="#2b2b2b", width=250)
+        outer.pack(side="right", fill="y", padx=8, pady=8)
+        outer.pack_propagate(False)
         center.pack(side="left", fill="both", expand=True, padx=8, pady=8)
 
         toolbar_wrap = tk.Frame(center, bg="#8b5a2b")
@@ -2432,17 +2599,18 @@ class AutoPianoApp:
         toolbar.bind("<Configure>",
                      lambda e: self.root.after_idle(self._ajustar_toolbar))
 
-        board_wrap = tk.Frame(center, bg="#274e36", bd=6, relief="groove",
-                              highlightthickness=4,
-                              highlightbackground="#8b5a2b")
+        # v4.30: borde plano de 2 px en vez del bisel "groove" de los 90
+        board_wrap = tk.Frame(center, bg="#274e36", bd=0, relief="flat",
+                              highlightthickness=2,
+                              highlightbackground="#4f3418")
         board_wrap.pack(fill="both", expand=True)
 
         tk.Label(board_wrap, text="PIZARRÓN  (escribe aquí con el teclado)",
                  bg="#274e36", fg="#c9b98a",
-                 font=("Georgia", 9, "italic")).pack(pady=(3, 0))
+                 font=("Georgia", 9, "italic")).pack(pady=(4, 0))
 
         board_area = tk.Frame(board_wrap, bg="#274e36")
-        board_area.pack(fill="both", expand=True, padx=6, pady=4)
+        board_area.pack(fill="both", expand=True, padx=8, pady=6)
 
         self.board = tk.Text(board_area, bg="#274e36", fg="#f7f3e3",
                              font=("Consolas", 13, "bold"), wrap="word",
@@ -2467,9 +2635,8 @@ class AutoPianoApp:
         self.progreso.pack(fill="x", padx=20, pady=(1, 4))
 
         # ---------- panel derecho: controles + guía (con scroll) -----------
-        outer = tk.Frame(self.root, bg="#2b2b2b", width=250)
-        outer.pack(side="right", fill="y", padx=8, pady=8)
-        outer.pack_propagate(False)
+        # "outer" ya se creó y se empaquetó arriba (antes que el centro):
+        # ahí está el comentario del bug — acá sólo se le agregan los hijos.
 
         canvas = tk.Canvas(outer, bg="#2b2b2b", highlightthickness=0)
         vsb = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
@@ -2486,13 +2653,15 @@ class AutoPianoApp:
 
         tk.Label(inner, text="⚙ Controles", bg="#2b2b2b", fg="#ffffff",
                  font=("Segoe UI", 12, "bold")).pack(anchor="w", pady=(0, 4))
+        tk.Frame(inner, bg=UI_SEPARADOR, height=1).pack(fill="x",
+                                                       pady=(0, 8))
 
         tk.Button(inner, text="⚙ Ajustes avanzados (se guardan)",
-                  command=self._settings_dialog, bg="#4a4a8a", fg="white",
+                  command=self._settings_dialog, bg=UI_ACENTO, fg=UI_TEXTO,
                   relief="flat", font=("Segoe UI", 10, "bold"), pady=5
                   ).pack(fill="x", pady=(0, 4))
         tk.Button(inner, text="♻ Reiniciar app (cargar cambios)",
-                  command=self._restart_app, bg="#555555", fg="white",
+                  command=self._restart_app, bg=UI_NEUTRO, fg=UI_TEXTO,
                   relief="flat", font=("Segoe UI", 9), pady=4
                   ).pack(fill="x", pady=(0, 10))
 
@@ -2508,6 +2677,7 @@ class AutoPianoApp:
                             insertbackground="#ffe066",
                             highlightthickness=1,
                             highlightbackground="#444444",
+                            highlightcolor=UI_ANILLO,
                             relief="flat")
             sp.pack(anchor="w", pady=(0, 8))
 
@@ -2545,7 +2715,7 @@ class AutoPianoApp:
                              " si una tecla vuelve a salir mientras sigue"
                              " presionada, se suelta y se vuelve a tocar"
                              " (la repetición se escucha).",
-                 bg="#2b2b2b", fg="#777777", font=("Segoe UI", 8),
+                 bg="#2b2b2b", fg="#9a9aa2", font=("Segoe UI", 8),
                  wraplength=230, justify="left"
                  ).pack(anchor="w", pady=(0, 10))
 
@@ -2557,7 +2727,7 @@ class AutoPianoApp:
             anchor="w").pack(anchor="w")
         tk.Label(inner, text="⬦ la canción se repite sola al terminar "
                              "(2 s entre vueltas). Detén con F7.",
-                 bg="#2b2b2b", fg="#777777", font=("Segoe UI", 8),
+                 bg="#2b2b2b", fg="#9a9aa2", font=("Segoe UI", 8),
                  wraplength=230, justify="left"
                  ).pack(anchor="w")
 
@@ -2571,7 +2741,7 @@ class AutoPianoApp:
                              "SIGUIENTE partitura de la lista, y al "
                              "acabar la última vuelve a la primera "
                              "(activa el bucle solo).",
-                 bg="#2b2b2b", fg="#777777", font=("Segoe UI", 8),
+                 bg="#2b2b2b", fg="#9a9aa2", font=("Segoe UI", 8),
                  wraplength=230, justify="left"
                  ).pack(anchor="w", pady=(0, 10))
 
@@ -2584,7 +2754,7 @@ class AutoPianoApp:
         tk.Label(inner, text="⬦ la app NO toca: espera a que presiones TÚ la"
                              " nota correcta (Roblox la sonará). Pasa a la"
                              " siguiente cuando sueltes.",
-                 bg="#2b2b2b", fg="#777777", font=("Segoe UI", 8),
+                 bg="#2b2b2b", fg="#9a9aa2", font=("Segoe UI", 8),
                  wraplength=230, justify="left"
                  ).pack(anchor="w", pady=(0, 10))
 
@@ -2596,7 +2766,7 @@ class AutoPianoApp:
             anchor="w").pack(anchor="w")
         tk.Label(inner, text="⬦ haz clic en una nota del pizarrón y la"
                              " canción empieza ahí (para ensayar partes).",
-                 bg="#2b2b2b", fg="#777777", font=("Segoe UI", 8),
+                 bg="#2b2b2b", fg="#9a9aa2", font=("Segoe UI", 8),
                  wraplength=230, justify="left"
                  ).pack(anchor="w", pady=(0, 10))
 
@@ -2638,20 +2808,26 @@ class AutoPianoApp:
                               padx=(0, 2))
         self.btn_marca_x = tk.Button(
             marcos, text="✖", command=self._limpiar_tramo,
-            bg="#555555", fg="white", font=("Segoe UI", 9, "bold"),
+            bg=UI_NEUTRO, fg=UI_TEXTO, font=("Segoe UI", 9, "bold"),
             relief="flat", padx=8, pady=3)
         self.btn_marca_x.pack(side="left")
         self.lbl_tramo = tk.Label(inner, text="Tramo: —", bg="#2b2b2b",
-                                  fg="#888888", font=("Segoe UI", 9))
+                                  fg="#9a9aa2", font=("Segoe UI", 9))
         self.lbl_tramo.pack(anchor="w")
         tk.Label(inner, text="📍A empieza / 📍B termina: la canción repite\n"
                              "ese tramo en bucle hasta que aprietes ✖ o ⏹.",
-                 bg="#2b2b2b", fg="#777777", font=("Segoe UI", 8),
+                 bg="#2b2b2b", fg="#9a9aa2", font=("Segoe UI", 8),
                  wraplength=230, justify="left").pack(anchor="w")
 
-        self.lbl_estado = tk.Label(inner, text="Listo", bg="#2b2b2b", fg="#9fe870",
-                                   font=("Segoe UI", 10, "bold"), wraplength=220)
-        self.lbl_estado.pack(pady=12)
+        # v4.30: el estado vive en una pastilla (sólo cambia su text=)
+        self.lbl_estado = tk.Label(inner, text="Listo", bg=UI_PASTILLA,
+                                   fg="#9fe870",
+                                   font=("Segoe UI", 10, "bold"),
+                                   wraplength=220, justify="center",
+                                   padx=14, pady=9, bd=0, relief="flat",
+                                   highlightthickness=1,
+                                   highlightbackground="#45454f")
+        self.lbl_estado.pack(pady=14, fill="x")
 
         tk.Label(inner, justify="left", bg="#2b2b2b", fg="#aaaaaa",
                  font=("Segoe UI", 9),
@@ -2661,9 +2837,11 @@ class AutoPianoApp:
                       "F6  →  Pausar / Continuar\n"
                       "F7  →  Detener").pack(anchor="w", pady=(8, 0))
 
+        tk.Frame(inner, bg=UI_SEPARADOR, height=1).pack(fill="x",
+                                                       pady=(16, 0))
         tk.Label(inner, text="📖 Funciones de los botones", bg="#2b2b2b",
                  fg="#ffffff", font=("Segoe UI", 12, "bold")
-                 ).pack(anchor="w", pady=(18, 4))
+                 ).pack(anchor="w", pady=(10, 4))
 
         tk.Label(inner, text=LEGENDA, justify="left", bg="#1e1e1e", fg="#d9cfae",
                  font=("Segoe UI", 8), wraplength=250, padx=8, pady=8
@@ -2675,6 +2853,10 @@ class AutoPianoApp:
                      font=("Segoe UI", 10, "bold")).pack(fill="x", pady=(16, 0))
 
         self._bind_wheel(outer, canvas)
+
+        # v4.30: manita + realce al pasar el mouse en todos los botones
+        # (sólo visual: no toca bg, fg, text ni state)
+        _alegrar_botones(self.root)
 
     # ======================================================================
     # Rueda del mouse para el panel derecho
@@ -3094,6 +3276,7 @@ class AutoPianoApp:
         ]
         win = tk.Toplevel(self.root)
         win.title("⚙ Ajustes avanzados")
+        _titulo_oscuro(win)
         win.geometry("460x440")
         win.configure(bg="#2b2b2b")
         win.grab_set()
@@ -3115,8 +3298,12 @@ class AutoPianoApp:
         # canción seleccionada si tiene config propia, y la global si no
         name_eff = getattr(self, "_score_actual", None)
         ov_eff = self._song_overrides.get(name_eff, {}) if name_eff else {}
+        # v4.30 (bug): fields es (etiqueta, clave, tipo, min, max); con
+        # "for k, *_" tomaba la ETIQUETA como clave y reventaba con
+        # KeyError al abrir el diálogo. Nadie lo había visto porque el
+        # panel derecho (donde está el botón) nunca se llegaba a dibujar.
         eff = {k: (ov_eff[k] if k in ov_eff else self.settings[k])
-               for k, *_ in fields}
+               for _et, k, *_ in fields}
         entries = {}
         for label, key, kind, lo, hi in fields:
             row = tk.Frame(win, bg="#2b2b2b")
@@ -3354,22 +3541,33 @@ class AutoPianoApp:
         self.lbl_boardinfo.config(text=txt)
 
     def _tag_groups(self, text):
-        """Crea tags g0, g1, ... sobre el texto del pizarrón para resaltar.
+        """Agrupa el texto del pizarrón en notas/acordes para resaltar.
         Usa el MISMO tokenizador que parse_sheet, así lo resaltado es
         exactamente lo que se toca (incluye las reglas de delimitadores
-        sin cerrar)."""
+        sin cerrar).
+
+        v4.30 (bug): antes creaba UN TAG DE TK POR GRUPO; con canciones
+        largas eso era O(n^2) y la app se colgaba al pulsar ▶ (medido:
+        6,9 s con 6000 notas y 52 s con 12000). Ahora guarda sólo los
+        rangos en caracteres y _highlight los aplica directo: el coste
+        pasa a ser lineal (24000 notas ≈ 30 ms)."""
         self._clear_group_tags()
         self.groups = []
+        self.group_spans = []
         for inicio, fin, grupo in _tokenize_sheet(text):
-            self.board.tag_add(f"g{len(self.groups)}",
-                               f"1.0+{inicio}c", f"1.0+{fin}c")
+            self.group_spans.append((inicio, fin))
             self.groups.append(grupo)
 
     def _highlight(self, idx):
+        # v4.30: rango directo en caracteres. Antes usaba los índices
+        # "g{n}.first"/"g{n}.last", que obligaban a recorrer el texto
+        # entero buscando el tag en CADA nota.
         self.board.tag_remove("hl", "1.0", "end")
-        if self.groups and 0 <= idx < len(self.groups):
-            self.board.tag_add("hl", f"g{idx}.first", f"g{idx}.last")
-            self.board.see(f"g{idx}.first")
+        spans = self.group_spans
+        if spans and 0 <= idx < len(spans):
+            i0, i1 = spans[idx]
+            self.board.tag_add("hl", f"1.0+{i0}c", f"1.0+{i1}c")
+            self.board.see(f"1.0+{i0}c")
 
     def _update_progress(self):
         total = len(self.groups)
@@ -3764,6 +3962,12 @@ class AutoPianoApp:
         con los colores por defecto; acá se les aplica la paleta."""
         self._aplicar_colores()
         try:
+            # v4.30: los botones de los diálogos nuevos también reciben
+            # manita y realce (sólo visual)
+            _alegrar_botones(self.root)
+        except tk.TclError:
+            pass
+        try:
             self.root.after(1200, self._barrido_colores)
         except tk.TclError:
             pass
@@ -4104,6 +4308,7 @@ class AutoPianoApp:
         o con el selector de Windows. Todo se guarda al instante."""
         win = tk.Toplevel(self.root)
         win.title("🎨 Colores")
+        _titulo_oscuro(win)
         win.geometry("560x545")
         win.configure(bg="#2b2b2b")
 
@@ -4146,7 +4351,7 @@ class AutoPianoApp:
                              bg="#1e1e1e", fg="#e8e8e8",
                              insertbackground="white")
         entry_hex.pack(side="left", padx=6)
-        tk.Label(fila_hex, text="(o R,G,B)", bg="#2b2b2b", fg="#888888",
+        tk.Label(fila_hex, text="(o R,G,B)", bg="#2b2b2b", fg="#9a9aa2",
                  font=("Segoe UI", 8, "italic")).pack(side="left")
 
         escalas = {}
@@ -4357,6 +4562,7 @@ class AutoPianoApp:
         cambio refresca la lista principal al instante."""
         win = tk.Toplevel(self.root)
         win.title("📂 Secciones")
+        _titulo_oscuro(win)
         win.geometry("640x470")
         win.configure(bg="#2b2b2b")
         # SIN grab_set: NO es modal
@@ -4380,7 +4586,7 @@ class AutoPianoApp:
                                  state="readonly", width=12)
         combo_ver.pack(side="left", padx=(6, 0))
         tk.Label(izq, text="(Ctrl+clic para varias):",
-                 bg="#2b2b2b", fg="#888888",
+                 bg="#2b2b2b", fg="#9a9aa2",
                  font=("Segoe UI", 8, "italic")).pack(anchor="w")
         fila_c = tk.Frame(izq, bg="#2b2b2b")
         fila_c.pack(fill="both", expand=True)
@@ -4640,7 +4846,7 @@ class AutoPianoApp:
             self._marca_b = pos
         a, b = self._tramo()
         if a is None:
-            self.lbl_tramo.config(text="Tramo: —", fg="#888888")
+            self.lbl_tramo.config(text="Tramo: —", fg="#9a9aa2")
         elif a == b:
             self.lbl_tramo.config(
                 text="Tramo: 1 nota (repite sola)", fg="#ff9f6b")
@@ -4655,7 +4861,7 @@ class AutoPianoApp:
         """✖: quita los marcadores A/B (vuelve a tocar la canción entera)."""
         self._marca_a = None
         self._marca_b = None
-        self.lbl_tramo.config(text="Tramo: —", fg="#888888")
+        self.lbl_tramo.config(text="Tramo: —", fg="#9a9aa2")
         if not self.playing:
             self.lbl_estado.config(text="Listo")
 
@@ -5015,6 +5221,7 @@ class AutoPianoApp:
         acento = self.colores.get("Texto de acento", "#ffe9c9")
         win = tk.Toplevel(self.root)
         win.title("AutoPiano compacto")
+        _titulo_oscuro(win)
         win.overrideredirect(True)           # sin marco: barrita pura
         win.attributes("-topmost", True)     # siempre encima de todo
         win.configure(bg=fondo)
@@ -5506,6 +5713,7 @@ class AutoPianoApp:
 
         win = tk.Toplevel(self.root)
         win.title("🎥 Analizar video")
+        _titulo_oscuro(win)
         win.geometry("660x680")
         win.configure(bg="#2b2b2b")
         win.grab_set()
@@ -5705,6 +5913,7 @@ class AutoPianoApp:
         directo con el nombre que elijas."""
         win = tk.Toplevel(self.root)
         win.title("🌐 Buscar notas en la web")
+        _titulo_oscuro(win)
         win.geometry("720x690")
         win.configure(bg="#2b2b2b")
         win.grab_set()
@@ -5857,6 +6066,7 @@ class AutoPianoApp:
         terminaste bien, la mayor velocidad lograda y la racha de días."""
         win = tk.Toplevel(self.root)
         win.title("📈 Récords y racha")
+        _titulo_oscuro(win)
         win.geometry("520x520")
         win.configure(bg="#2b2b2b")
         win.grab_set()
@@ -5926,6 +6136,7 @@ class AutoPianoApp:
         privado de mi cuenta de GitHub (gist)."""
         win = tk.Toplevel(self.root)
         win.title("☁️ Mi nube de partituras")
+        _titulo_oscuro(win)
         win.geometry("560x470")
         win.configure(bg="#2b2b2b")
         win.grab_set()
@@ -6022,6 +6233,7 @@ class AutoPianoApp:
         oficial — bajar las de otros o subir las tuyas."""
         win = tk.Toplevel(self.root)
         win.title("🌍 Canciones de la comunidad")
+        _titulo_oscuro(win)
         win.geometry("640x560")
         win.configure(bg="#2b2b2b")
         win.grab_set()
