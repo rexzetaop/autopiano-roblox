@@ -9,6 +9,7 @@ Aplicación para reproducir partituras tipo "piano de Roblox".
 - Ignora símbolos y espacios
 - Velocidad y tiempo de tecla mantenida ajustables en la app
 - Atajos globales: F8 = Iniciar, F6 = Pausar/Continuar, F7 = Detener
+- Flechas ↑/↓ cambian de canción en la ventana y en la barra compacta
 - Analizador de videos: pega links (YouTube, etc.) y extrae la partitura
   de la descripción, subtítulos y comentarios del video
 - Búsqueda de partituras en la web: escribí qué buscás (ej: "raining
@@ -2194,7 +2195,7 @@ def _posicion_mouse():
 
 
 class AutoPianoApp:
-    VERSION = "4.30"   # bump al hacer cambios: se ve en el título de la ventana
+    VERSION = "4.31"   # bump al hacer cambios: se ve en el título de la ventana
 
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -2218,6 +2219,8 @@ class AutoPianoApp:
         self.playing = False
         self.paused = False
         self.stop_flag = False
+        self._cambio_pendiente = None   # v4.31: canción pedida con ↑/↓
+        # mientras suena (la carga el worker en vivo, sin cortar nada)
         self._compacto = None     # ventana de 📌 modo compacto (si está abierta)
         self._compacto_lista = None   # listbox de canciones de la barra
         self._compacto_vel_lbl = None # rótulo de velocidad de la barra
@@ -2514,6 +2517,14 @@ class AutoPianoApp:
         self.listbox.bind("<Button-3>", self._menu_lista)   # clic derecho
         # tecla M: mover las canciones seleccionadas a una carpeta
         self.listbox.bind("<KeyPress-m>", self._mover_con_tecla)
+        # v4.31: flechas ↑/↓ cambian de canción — en la lista (acá, en la
+        # etiqueta del widget para ganarle a la clase de Tk) y en cualquier
+        # otro lado de la ventana (etiqueta del toplevel). En la barra
+        # compacta se bindea igual en _compacto_abrir.
+        self.listbox.bind("<Up>", self._flecha_cancion)
+        self.listbox.bind("<Down>", self._flecha_cancion)
+        self.root.bind("<Up>", self._flecha_cancion)
+        self.root.bind("<Down>", self._flecha_cancion)
         # arrastrar canciones seleccionadas hasta el filtro "📂 Ver:"
         self.listbox.bind("<ButtonPress-1>", self._dnd_press)
         self.listbox.bind("<B1-Motion>", self._dnd_motion)
@@ -3474,6 +3485,79 @@ class AutoPianoApp:
         # config personalizada de ESTA canción (si tiene)
         self._aplicar_song_overrides(name)
         self._compacto_sincronizar()   # refleja la elección en la barra
+
+    def _cancion_paso(self, delta):
+        """Flechas ↑/↓ (v4.31): mueve la selección una canción arriba/
+        abajo en la lista principal. Si está en MODO ELECCIÓN sólo cambia
+        (carga la partitura, como un clic); si está en MODO PLAY NO se
+        corta: pide el cambio en vivo y el worker sigue con la nueva.
+        Si ya está en el borde, se queda donde está (no salta al extremo)."""
+        lb = self.listbox
+        try:
+            n = lb.size()
+            if n == 0:
+                return
+            sel = lb.curselection()
+            if sel:
+                # con multiselección, partir de la "active" (la que ves
+                # marcada como actual), como hace _current_score_name
+                try:
+                    act = lb.index("active")
+                except tk.TclError:
+                    act = -1
+                idx = act if act in sel else sel[0]
+            else:
+                # sin selección: partir de la canción cargada, o del borde
+                items = list(lb.get(0, "end"))
+                actual = getattr(self, "_score_actual", None)
+                if actual in items:
+                    idx = items.index(actual)
+                else:
+                    # nada cargado: que la PRIMERA flecha caiga en el
+                    # borde (0 con ↓, último con ↑), no que lo salte
+                    idx = -1 if delta > 0 else n
+            nuevo = idx + delta
+            if nuevo < 0 or nuevo >= n:
+                return                      # borde: no hay más canciones
+            lb.selection_clear(0, "end")
+            lb.selection_set(nuevo)
+            lb.activate(nuevo)
+            lb.see(nuevo)
+            if self.playing:
+                # MODO PLAY: que SIGA sonando pero con la NUEVA. Sólo se
+                # anota el pedido: el worker lo carga en el hilo de Tk en
+                # el próximo instante y reinicia desde la nota 1 (mismo
+                # protocolo —y misma sincronización— que el modo rotación).
+                self._cambio_pendiente = lb.get(nuevo)
+            else:
+                # MODO ELECCIÓN: nada más que cambia (carga la partitura)
+                self._on_select_score()
+        except Exception:
+            pass
+
+    def _flecha_cancion(self, evt):
+        """↑/↓ con la ventana grande o la barra compacta enfocadas:
+        cambia de canción. NO actúa donde las flechas ya significan otra
+        cosa: cuadros de texto (buscador), Spinbox, combos, escalas y el
+        pizarrón cuando es editable (estás escribiendo). Tampoco con
+        Ctrl/Shift/Alt, que la lista usa para elegir varias canciones.
+
+        Va en la etiqueta del widget (para las listas) y en la del
+        toplevel (para todo lo demás); al devolver "break" no se duplica."""
+        w = evt.widget
+        try:
+            cls = w.winfo_class()
+        except Exception:
+            return
+        if evt.state & 0x000D:              # Shift(1) / Control(4) / Alt(8)
+            return                          # multiselección: no molestar
+        if cls in ("Entry", "Spinbox", "TCombobox", "Scale", "TScale"):
+            return
+        if cls == "Text" and str(w.cget("state")) == "normal":
+            return                          # pizarrón editable (escribiendo)
+        delta = -1 if evt.keysym == "Up" else 1
+        self._cancion_paso(delta)
+        return "break"
 
     # ======================================================================
     # Pizarrón interactivo
@@ -5022,6 +5106,13 @@ class AutoPianoApp:
                          text=f"▶ Reproduciendo (vuelta {vuelta})"
                               if vuelta > 1 else "▶ Reproduciendo")
                 while self.pos < total:
+                    # --- v4.31: cambio de canción pedido con ↑/↓ --------
+                    # se carga EN VIVO (en el hilo de Tk) y se empieza de
+                    # cero: la reproducción no se corta nunca.
+                    if self._cambio_pendiente and not self.stop_flag:
+                        if self._cargar_pendiente_en_vivo():
+                            total = len(self.groups)
+                            continue
                     # --- v4.23: tramo A→B: pasó el fin -> vuelve al A ----
                     a, b = self._tramo()
                     if a is not None and self.pos > b:
@@ -5080,6 +5171,13 @@ class AutoPianoApp:
                             gap *= 1.0 + random.uniform(0.3, 1.2) * var
                         time.sleep(max(gap, 0.02))
 
+                # --- v4.31: cambio pedido con ↑/↓ y llegada al fin ------
+                # si el cambio llegó justo cuando terminaba la vieja, gana
+                # el cambio: ni termina ni repite la anterior.
+                if self._cambio_pendiente and not self.stop_flag:
+                    if self._cargar_pendiente_en_vivo():
+                        total = len(self.groups)
+                        continue
                 # --- ¿terminó, repite o cambia de canción? ------------------
                 # v4.23: si el tramo A→B llega al fin de la canción (B en la
                 # última nota), el bucle interno salió sin saltar: acá vuelve.
@@ -5164,9 +5262,27 @@ class AutoPianoApp:
         finally:
             self._cambio_event.set()
 
+    def _cargar_pendiente_en_vivo(self):
+        """v4.31: el worker le pide al hilo de Tk que cargue la canción
+        pedida con las flechas ↑/↓ y ESPERA a que esté lista (el mismo
+        protocolo —y la misma sincronización— del modo rotación): así el
+        cambio nunca pisa al hilo de reproducción ni al revés.
+        Devuelve True si había un cambio pendiente."""
+        name = self._cambio_pendiente
+        self._cambio_pendiente = None
+        if not name:
+            return False
+        self._cambio_event = threading.Event()
+        self._ui(self._cambiar_a_score_en_vivo, name)
+        self._cambio_event.wait(5)
+        self._release_all_held()      # no arrastrar notas de la anterior
+        self.pos = 0                  # la nueva empieza desde la nota 1
+        return True
+
     def _playback_finished(self):
         self.playing = False
         self.paused = False
+        self._cambio_pendiente = None   # v4.31: nada pendiente sin worker
         self.board.config(state="normal")
         self.btn_play.config(state="normal")
         self.btn_pause.config(state="disabled", text="⏸  Pausar  (F6)")
@@ -5202,6 +5318,8 @@ class AutoPianoApp:
         self.lbl_estado.config(text="⏸ Pausado" if self.paused else "▶ Reproduciendo")
 
     def stop_play(self):
+        self._cambio_pendiente = None   # v4.31: un STOP manual cancela el
+        # cambio de canción pendiente (si no, arrancaría solo al volver a ▶)
         if not self.playing:
             return
         self.stop_flag = True
@@ -5278,6 +5396,11 @@ class AutoPianoApp:
         scr.pack(side="right", fill="y")
         lb.pack(side="left", fill="both", expand=True)
         lb.bind("<<ListboxSelect>>", self._compacto_elegir)
+        # ↑/↓ en la lista de la barra (con la ventana grande oculta):
+        # el handler vive en la etiqueta del widget y devuelve "break",
+        # así el nativo no se mueve dos veces ni recarga al tope.
+        lb.bind("<Up>", self._flecha_cancion)
+        lb.bind("<Down>", self._flecha_cancion)
         self._compacto_lista = lb
 
         col = tk.Frame(cuerpo, bg=fondo)
@@ -5329,6 +5452,10 @@ class AutoPianoApp:
         win.bind("<ButtonPress-1>", _arranca)
         win.bind("<B1-Motion>", _arrastra)
         win.bind("<Escape>", lambda e: self._compacto_cerrar())
+        # ↑/↓ en cualquier cosa de la barra (título, botones, velocidad):
+        # la etiqueta del toplevel es la que llega a todos sus hijos.
+        win.bind("<Up>", self._flecha_cancion)
+        win.bind("<Down>", self._flecha_cancion)
 
         # arriba a la derecha de la pantalla (donde no tapa el juego)
         win.update_idletasks()
