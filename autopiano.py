@@ -188,8 +188,157 @@ DEFAULT_SETTINGS = {
     "start_cursor": False,   # iniciar desde donde está el cursor
     "compacto_fantasma": False,  # 📌 barra compacta: oculta si el mouse
                                 # no está cerca (invisible al transmitir)
+    "ultima_version_vista": "",  # v4.32: última versión para la que se
+                                # mostró el cartel de novedades (una vez
+                                # por actualización, por usuario)
 }
 _DWM_LISTO = False
+
+# ======================================================================
+# 🆕 NOVEDADES (v4.32): historial que muestra el cartel de novedades.
+# Orden: de la MÁS NUEVA a la MÁS VIEJA. Cada entrada:
+#   (versión, título, [puntos de detalle…])
+# Se muestra COMPLETO con scroll; las posteriores a la última versión
+# vista por el usuario llevan el sello ✨ NUEVO.
+# ======================================================================
+NOVEDADES = [
+    ("4.32", "Cartel de novedades y arreglos", [
+        "Al actualizar, un cartel te cuenta EN DETALLE lo nuevo —una "
+        "sola vez por usuario—.",
+        "Trae el historial COMPLETO de versiones anteriores, de la más "
+        "nueva a la más vieja, con scroll.",
+        "Botón «🆕 Novedades (historial)» en el panel derecho para "
+        "volver a verlo cuando quieras.",
+        "Las versiones que todavía no habías visto aparecen con el "
+        "sello ✨ NUEVO.",
+        "Arreglado: algunas canciones se quedaban en velocidad 0.1 — "
+        "cada '-' que escribías en el pizarrón (pausa) y cada '.' "
+        "tecleado en otra ventana bajaban la velocidad y el cambio se "
+        "guardaba en la canción.",
+        "Las flechas ↑/↓ se usan CON LA APP ENFOCADA: con Roblox u "
+        "otra ventana adelante no actúan (para no molestar en el "
+        "juego); con la app adelante funcionan en la ventana grande y "
+        "en la barra compacta.",
+    ]),
+    ("4.31", "Flechas ↑/↓ para cambiar de canción", [
+        "Las flechas ↑ / ↓ cambian de canción en la ventana grande y "
+        "también en la barra compacta.",
+        "Si estaba SONANDO: sigue sonando con la NUEVA (se carga en "
+        "vivo y arranca desde la nota 1); F7 la cancela.",
+        "Si no estaba sonando (modo elección): sólo cambia, igual que "
+        "un clic en la lista.",
+        "En la primera o la última canción no hace nada; no actúa en "
+        "el buscador ni en el pizarrón mientras escribís.",
+    ]),
+    ("4.30", "Más fluido y más bonito", [
+        "Arreglado: con canciones MUY largas la app se trababa cada "
+        "tanto (sobre todo en modo rotación). Ahora reacciona al "
+        "instante.",
+        "El panel derecho (Controles, Ajustes, estado y guía) ahora se "
+        "ve SIEMPRE: antes no entraba en la ventana.",
+        "\"Ajustes avanzados\" ya no falla al abrirse.",
+        "Interfaz renovada en tono oscuro, botones ordenados y barra de "
+        "título oscura: mismas funciones, cero cambios.",
+    ]),
+    ("4.29", "Auditoría: bugs arreglados", [
+        "La tecla M ya no falla en listas largas de canciones.",
+        "La app arranca aunque un JSON de ajustes venga editado a mano "
+        "con valores raros.",
+        "El botón ▶ ya no queda muerto si el archivo de récords traía "
+        "tipos raros.",
+        "La config por canción y las partituras con forma rara ya no "
+        "rompen nada: se sanean o quedan respaldadas.",
+    ]),
+    ("4.28", "Link de la clave diaria actualizado", [
+        "El botón 'Ver 1 anuncio y usar gratis hoy' ahora abre el link "
+        "de publicidad nuevo del proyecto.",
+    ]),
+    ("4.27", "Cierre inesperado arreglado + actualización segura", [
+        "Una descarga corrupta ya no puede pisar el exe bueno (se "
+        "valida antes de copiar, con respaldo .bak y verificación).",
+        "Si la actualización falla, la app sigue funcionando con la "
+        "versión actual.",
+        "Enter repetido ya no registra la misma clave dos veces; doble "
+        "clic en el anuncio no duplica la cuenta regresiva.",
+        "El .bat de actualización espera de verdad a que la app cierre.",
+    ]),
+    ("4.26", "Clave diaria con anuncio configurado", [
+        "El botón de la clave diaria ya abre el anuncio real: cuenta "
+        "regresiva de 30 s y 'Ya lo vi' genera la clave que vence hoy.",
+    ]),
+    ("4.25", "Claves de un solo uso + clave diaria gratis", [
+        "Cada clave (salvo las permanentes) se registra al activarla: "
+        "si alguien más la pega, responde 'Esa clave ya fue usada'.",
+        "Botón 'Ver 1 anuncio y usar gratis hoy' en la pantalla de "
+        "activación: abre el anuncio y activa una clave del día.",
+        "Para activar hace falta internet una vez; después la app "
+        "funciona sólo con la fecha local.",
+    ]),
+    ("4.24", "Sistema de claves de activación", [
+        "Claves semanal / mensual / anual / permanente: sin clave la "
+        "app no se usa.",
+        "Se activa una sola vez por internet; después sólo chequea la "
+        "fecha local.",
+        "Lista de revocación para claves comprometidas.",
+    ]),
+    ("4.23", "Tramo A→B, nube, comunidad y récords", [
+        "Tramo A→B: repetí sólo la parte difícil de la canción "
+        "(marcas A y B).",
+        "Nube de partituras: respaldo privado en GitHub.",
+        "Canciones de la comunidad para descargar.",
+        "Récords por canción con racha de días.",
+    ]),
+    ("4.22", "Actualización automática por internet", [
+        "La app se actualiza sola desde GitHub (♻ Reiniciar): sin "
+        "pasar archivos a mano.",
+        "Junto con el buscador de notas en la web (🌐).",
+    ]),
+    ("4.21", "Buscar notas en la web", [
+        "🌐 Buscar notas en la web: pegás el nombre de la canción y "
+        "la app busca partituras en la web.",
+    ]),
+    ("4.20", "Modo fantasma de la barra compacta", [
+        "👻 La barra compacta se vuelve invisible también para apps "
+        "que ignoran la transparencia de Windows (Discord, etc.).",
+    ]),
+    ("4.19", "Velocidad con , y . + barra invisible al transmitir", [
+        "Las comas , y . suben o bajan la velocidad al instante, "
+        "incluso con Roblox u otro programa en primer plano.",
+        "La barra compacta puede ocultarse al transmitir la pantalla.",
+    ]),
+    ("4.17", "📌 Modo compacto flotante", [
+        "Barrita chica SIEMPRE ENCIMA con ▶ / ⏸ / ⏹ y lista de "
+        "canciones: jugá sin que la ventana grande tape el juego.",
+        "Se arrastra con el mouse.",
+    ]),
+    ("4.16", "Teclado de práctica retirado", [
+        "Se quitó el teclado de práctica (y su motor de sonido) a "
+        "pedido de los usuarios; el resto quedó intacto.",
+    ]),
+    ("4.11", "Paleta de colores personalizada", [
+        "🎨 Elegí los colores de la app a medida: se guardan y "
+        "quedan en la próxima sesión.",
+    ]),
+    ("4.9", "Gestor de secciones todo-en-uno", [
+        "Canciones a la izquierda y carpetas a la derecha: mover con "
+        "un botón o arrastrando.",
+    ]),
+    ("4.7", "Lista ordenada A-Z", [
+        "La lista de canciones se ordena sola por abecedario.",
+    ]),
+    ("4.2", "Secciones (carpetas de canciones)", [
+        "Agrupá tus canciones en carpetas con el nombre que quieras; "
+        "el filtro \"📂 Ver:\" las muestra por separado.",
+    ]),
+    ("4.1", "Canciones compartidas", [
+        "Las canciones de quien compartió la app se agregan a tu "
+        "lista con SU configuración, sin tocar las tuyas.",
+    ]),
+    ("3.9", "Configuración por canción aislada", [
+        "Cambiar la velocidad de una canción ya no contamina a las "
+        "demás ni a la global.",
+    ]),
+]
 
 
 def _entry_oscuro(root):
@@ -490,6 +639,28 @@ def _entero_seguro(valor, defecto=0):
 
 
 _CLAVES_SONG = ("speed", "hold_ms", "realism", "base_gap")
+
+
+def _es_campo_texto(w):
+    """True si `w` es un cuadro donde el usuario TECLEA contenido:
+    Entry (buscador), Text editable (pizarrón), Spinbox, combo o escala.
+    Ahí las teclas son TEXTO del widget, no atajos de la app: ni + / -
+    mueven la velocidad. None o widget raro = False (no hay nada que
+    proteger)."""
+    if w is None:
+        return False
+    try:
+        cls = w.winfo_class()
+    except Exception:
+        return False
+    if cls in ("Entry", "Spinbox", "TCombobox", "Scale", "TScale"):
+        return True
+    if cls == "Text":
+        try:
+            return str(w.cget("state")) == "normal"
+        except Exception:
+            return True     # Text sin estado claro: mejor no tocar
+    return False
 
 
 def _sanear_song_cfg(datos):
@@ -2195,7 +2366,7 @@ def _posicion_mouse():
 
 
 class AutoPianoApp:
-    VERSION = "4.31"   # bump al hacer cambios: se ve en el título de la ventana
+    VERSION = "4.32"   # bump al hacer cambios: se ve en el título de la ventana
 
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -2395,6 +2566,13 @@ class AutoPianoApp:
         # cada tanto y pregunta si actualizar — sin pasar archivos a mano
         threading.Thread(target=self._chequeo_internet_hilo,
                          daemon=True).start()
+
+        # v4.32: cartel de novedades — UNA sola vez por actualización
+        # (por usuario). Se dispara con la ventana ya visible y tarda
+        # unos segundos a propósito: así no aparece encima de la
+        # activación ni de una ventana que todavía no se mapeó. Si la
+        # app arrancó oculta (tests, arranque raro), no abre nada.
+        self.root.after(3500, self._novedades_si_actualizo)
 
     # ======================================================================
     # Interfaz
@@ -2673,6 +2851,12 @@ class AutoPianoApp:
                   ).pack(fill="x", pady=(0, 4))
         tk.Button(inner, text="♻ Reiniciar app (cargar cambios)",
                   command=self._restart_app, bg=UI_NEUTRO, fg=UI_TEXTO,
+                  relief="flat", font=("Segoe UI", 9), pady=4
+                  ).pack(fill="x", pady=(0, 4))
+        # v4.32: reabrir el cartel de novedades cuando quieras (el panel
+        # derecho tiene scroll, así que el botón nunca queda cortado)
+        tk.Button(inner, text="🆕 Novedades (historial)",
+                  command=self._novedades_dialog, bg=UI_NEUTRO, fg=UI_TEXTO,
                   relief="flat", font=("Segoe UI", 9), pady=4
                   ).pack(fill="x", pady=(0, 10))
 
@@ -3273,6 +3457,121 @@ class AutoPianoApp:
         if self.startcursor_var.get() != self.start_at_cursor:
             self.startcursor_var.set(self.start_at_cursor)
         self.board.config(font=("Consolas", int(s["board_font"]), "bold"))
+
+    # ======================================================================
+    # 🆕 NOVEDADES (v4.32): cartel con el historial COMPLETO de versiones
+    # ======================================================================
+    @staticmethod
+    def _ver_tupla(v):
+        """'4.31' -> (4, 31) para comparar versiones; basura -> ()."""
+        try:
+            return tuple(int(x) for x in str(v).split("."))
+        except (ValueError, AttributeError):
+            return ()
+
+    def _novedades_si_actualizo(self):
+        """Muestra el cartel de novedades UNA sola vez por actualización
+        (por usuario): guarda en los ajustes la versión para la que ya se
+        mostró y, si cambió, lo abre. Si la app arrancó oculta (las suites
+        de test arrancan con withdraw), no abre nada ni gasta el aviso."""
+        try:
+            if self.root.state() == "withdrawn":
+                return
+        except (tk.TclError, AttributeError):
+            return
+        vista = str(self.settings.get("ultima_version_vista", "") or "")
+        if vista == self.VERSION:
+            return                      # ya lo vio en ESTA versión
+        # se marca ANTES de abrir: aunque cierre el cartel sin leerlo, la
+        # próxima vez no insiste (una vez por actualización)
+        self.settings["ultima_version_vista"] = self.VERSION
+        self._save_settings_quiet()
+        try:
+            win = getattr(self, "_novedades_win", None)
+            if win is not None and win.winfo_exists():
+                return    # ya está abierto (la abrió a mano antes de esto)
+        except tk.TclError:
+            pass
+        self._novedades_dialog(desde=vista)
+
+    def _novedades_dialog(self, desde=None):
+        """Cartel de novedades (v4.32): historial COMPLETO de versiones
+        (NOVEDADES), de la más nueva a la más vieja, con scroll. Las
+        posteriores a `desde` (última versión vista por el usuario)
+        llevan el sello ✨ NUEVO. SIN grab_set ni focus_set: la app
+        nunca roba el foco."""
+        try:
+            win = getattr(self, "_novedades_win", None)
+            if win is not None and win.winfo_exists():
+                win.lift()              # ya abierto: sólo traerlo adelante
+                return
+        except tk.TclError:
+            pass
+        if desde is None:
+            desde = str(self.settings.get("ultima_version_vista", "") or "")
+        if desde:
+            nuevas = {v for v, _t, _p in NOVEDADES
+                      if self._ver_tupla(v) > self._ver_tupla(desde)}
+        else:
+            # primera vez (instalación nueva): sólo la actual es "nueva"
+            nuevas = {self.VERSION}
+        win = tk.Toplevel(self.root)
+        win.title("🆕 Novedades")
+        _titulo_oscuro(win)
+        win.geometry("680x540")
+        win.configure(bg="#2b2b2b")
+        self._novedades_win = win           # referencia viva: sin duplicados
+
+        tk.Label(win, text="🆕 Novedades de AutoPiano", bg="#2b2b2b",
+                 fg="white", font=("Segoe UI", 13, "bold")
+                 ).pack(anchor="w", padx=14, pady=(12, 2))
+        tk.Label(win,
+                 text=f"Versión actual: v{self.VERSION} · Lo nuevo de cada "
+                      f"actualización, de la última a la más vieja. Se "
+                      f"muestra una sola vez por actualización; después lo "
+                      f"ves con el botón «🆕 Novedades».",
+                 bg="#2b2b2b", fg="#aaaaaa", font=("Segoe UI", 9),
+                 wraplength=640, justify="left").pack(anchor="w", padx=14,
+                                                      pady=(0, 8))
+        cuerpo = tk.Frame(win, bg="#2b2b2b")
+        cuerpo.pack(fill="both", expand=True, padx=14)
+        sb = tk.Scrollbar(cuerpo)
+        sb.pack(side="right", fill="y")
+        # Text deshabilitado + scrollbar: la rueda del mouse lo mueve
+        # (binding nativo de Tk) y además el texto queda seleccionable
+        txt = tk.Text(cuerpo, bg="#1e1e1e", fg="#d8d8dc", wrap="word",
+                      state="disabled", relief="flat", bd=0, padx=10,
+                      pady=8, font=("Segoe UI", 10), cursor="arrow",
+                      yscrollcommand=sb.set)
+        txt.pack(side="left", fill="both", expand=True)
+        sb.config(command=txt.yview)
+        txt.tag_config("ver", foreground="#ffe066",
+                       font=("Segoe UI", 11, "bold"), spacing1=10)
+        txt.tag_config("nuevo", foreground="#7ee787",
+                       font=("Segoe UI", 9, "bold"))
+        txt.tag_config("det", foreground="#d8d8dc",
+                       font=("Segoe UI", 10), lmargin1=14, lmargin2=26,
+                       spacing1=1)
+        txt.configure(state="normal")
+        for ver, titulo, puntos in NOVEDADES:
+            txt.insert("end", f"v{ver} — {titulo}", "ver")
+            if ver in nuevas:
+                txt.insert("end", "   ✨ NUEVO", "nuevo")
+            txt.insert("end", "\n")
+            for p in puntos:
+                txt.insert("end", f"  • {p}\n", "det")
+        txt.configure(state="disabled")
+        txt.see("1.0")                    # arranca arriba: la más nueva
+
+        pie = tk.Frame(win, bg="#2b2b2b")
+        pie.pack(fill="x", padx=14, pady=(8, 12))
+        tk.Label(pie,
+                 text="Aviso informativo: no cambia nada de la app.",
+                 bg="#2b2b2b", fg="#9a9aa2",
+                 font=("Segoe UI", 8, "italic")).pack(side="left")
+        tk.Button(pie, text="Cerrar", command=win.destroy, bg=UI_NEUTRO,
+                  fg=UI_TEXTO, relief="flat", font=("Segoe UI", 9, "bold"),
+                  padx=14, pady=3).pack(side="right")
 
     def _settings_dialog(self):
         fields = [
@@ -5294,7 +5593,13 @@ class AutoPianoApp:
 
     def _speed_hotkey(self, evt):
         """Teclas + y -: cambian la velocidad al instante, incluso mientras
-        la canción suena (la próxima nota ya usa la nueva velocidad)."""
+        la canción suena (la próxima nota ya usa la nueva velocidad).
+        v4.32: NO mientras escribís en un campo de texto — el pizarrón usa
+        '-' como nota de pausa y cada guion bajaba 0.25 la velocidad… que
+        se GUARDABA en la canción seleccionada: así quedaron en 0.1
+        canciones como 'michael maller'."""
+        if _es_campo_texto(getattr(evt, "widget", None)):
+            return
         try:
             v = float(self.speed_var.get())
         except (ValueError, tk.TclError):
@@ -5624,17 +5929,23 @@ class AutoPianoApp:
             return False
 
     def _atajo_velocidad_responde(self):
-        """¿Las teclas , y . deben tocar la velocidad AHORA? Con Roblox
-        (u otra ventana) en primer plano: sí. Con la app en primer plano,
-        solo si NO se está escribiendo en un campo de texto — así tipear
-        una coma en el buscador o en un nombre no mueve la velocidad."""
+        """¿Las teclas , y . deben tocar la velocidad AHORA?
+        - Con OTRA ventana en primer plano (Roblox, chat…): sólo mientras
+          la canción SUENA. v4.32: antes respondían SIEMPRE y cada '.'
+          tecleado en cualquier programa bajaba 0.1 la velocidad… que se
+          GUARDABA en la canción seleccionada: por eso algunas canciones
+          acabaron en 0.1. Si no está sonando, es el usuario tecleando
+          en otra parte: no tocamos nada.
+        - Con la app en primer plano: sólo si NO se está escribiendo en
+          un campo de texto — así tipear una coma en el buscador o en el
+          pizarrón no mueve la velocidad."""
         if not self._foreground_es_nuestro():
-            return True
+            return bool(self.playing)
         try:
             w = self.root.focus_get()
         except Exception:
             return True
-        return not isinstance(w, (tk.Entry, tk.Text, tk.Spinbox))
+        return not _es_campo_texto(w)
 
     def _tecla_global(self, key):
         """Teclas del listener global (funcionan con Roblox en primer
