@@ -202,6 +202,20 @@ _DWM_LISTO = False
 # vista por el usuario llevan el sello ✨ NUEVO.
 # ======================================================================
 NOVEDADES = [
+    ("4.33", "Comas, rangos y rotación", [
+        "Arreglado: las casillas de velocidad/realismo ya aceptan la "
+        "COMA decimal del teclado español (\"1,5\"): antes la casilla "
+        "quedaba pegada y el cambio no se aplicaba.",
+        "Los ajustes ahora se guardan TOPEADOS a su rango válido "
+        "(velocidad 0.1 a 20, tecla 10 a 5000 ms, realismo 0 a 100, "
+        "etcétera), igual que en el diálogo ⚙: un valor raro heredado "
+        "no vuelve a arrancar la app con la velocidad a 123x.",
+        "Arreglado: si cambiabas de canción con ↑/↓ mientras esperaba "
+        "la rotación automática, se cargaban DOS veces (la de rotación "
+        "parpadeaba); ahora manda la tuya.",
+        "El cartel de novedades ya no aparece cuando la app está "
+        "MINIMIZADA.",
+    ]),
     ("4.32", "Cartel de novedades y arreglos", [
         "Al actualizar, un cartel te cuenta EN DETALLE lo nuevo —una "
         "sola vez por usuario—.",
@@ -585,6 +599,21 @@ def _escribe_json(path, datos):
     os.replace(tmp, path)
 
 
+# v4.33: rangos válidos de cada ajuste numérico (idénticos a los del
+# diálogo ⚙ Ajustes avanzados): se aplican al CARGAR, para que un JSON
+# editado a mano no meta valores fuera de rango (123x de velocidad, etc.).
+_RANGOS_AJUSTES = {
+    "speed": (0.1, 20.0),
+    "hold_ms": (10, 5000),
+    "realism": (0, 100),
+    "base_gap": (0.05, 5.0),
+    "countdown": (0, 10),
+    "long_note_pct": (0, 100),
+    "breathe_pct": (0, 100),
+    "board_font": (8, 30),
+}
+
+
 def _sanear_settings(datos):
     """Ajusta cada valor al TIPO esperado por DEFAULT_SETTINGS.
 
@@ -625,6 +654,13 @@ def _sanear_settings(datos):
                 limpio[k] = v
         except (ValueError, TypeError):
             limpio[k] = exp                 # no se pudo convertir: default
+    # v4.33: además TOPEA los rangos (los mismos que acepta el diálogo ⚙ y
+    # los spinbox): un JSON editado a mano o heredado con "speed": 123
+    # entraba tal cual y la app arrancaba con la velocidad a 123x.
+    for k, (lo, hi) in _RANGOS_AJUSTES.items():
+        v = limpio.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            limpio[k] = min(max(v, lo), hi)
     return limpio
 
 
@@ -670,18 +706,23 @@ def _sanear_song_cfg(datos):
     Un autopiano_songsettings.json editado a mano con null o con una
     lista hacía reventar int()/float() al seleccionar la canción —o
     directamente al arrancar— y la app no abría. Lo raro se descarta y
-    queda el valor global."""
+    queda el valor global. v4.33: además se TOPEAN los rangos (los
+    mismos del diálogo ⚙), para que un "speed": 123 no entre tal cual."""
+    rangos = {"speed": (0.1, 20.0), "hold_ms": (10, 5000),
+              "realism": (0, 100), "base_gap": (0.05, 5.0)}
     limpio = {}
     for k, v in (datos or {}).items():
         if k not in _CLAVES_SONG or isinstance(v, bool):
             continue                       # bool: no es un número acá
         try:
             if k == "hold_ms":
-                limpio[k] = max(int(float(v)), 0)
+                n = int(float(v))
             else:
-                limpio[k] = float(v)
+                n = float(v)
         except (TypeError, ValueError):
             continue                       # valor raro: se ignora
+        lo, hi = rangos[k]
+        limpio[k] = min(max(n, lo), hi)
     return limpio
 
 
@@ -2366,7 +2407,7 @@ def _posicion_mouse():
 
 
 class AutoPianoApp:
-    VERSION = "4.32"   # bump al hacer cambios: se ve en el título de la ventana
+    VERSION = "4.33"   # bump al hacer cambios: se ve en el título de la ventana
 
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -2430,23 +2471,20 @@ class AutoPianoApp:
         self._actualizando = False  # True mientras descarga/reemplaza versión
 
         def _sync_speed(*_):
-            try:
-                self.speed = max(float(self.speed_var.get()), 0.1)
-            except (ValueError, tk.TclError):
-                pass
+            # v4.33: lee aceptando coma decimal y topea a 20 en vivo
+            v = self._leer_var_num(self.speed_var)
+            if v is not None:
+                self.speed = min(max(v, 0.1), 20.0)
 
         def _sync_hold(*_):
-            try:
-                self.hold_ms = max(int(self.hold_var.get()), 10)
-            except (ValueError, tk.TclError):
-                pass
+            v = self._leer_var_num(self.hold_var)
+            if v is not None:
+                self.hold_ms = min(max(int(v), 10), 5000)
 
         def _sync_realism(*_):
-            try:
-                self.realism = min(max(float(self.realism_var.get()),
-                                       0.0), 100.0) / 100.0
-            except (ValueError, tk.TclError):
-                pass
+            v = self._leer_var_num(self.realism_var)
+            if v is not None:
+                self.realism = min(max(v, 0.0), 100.0) / 100.0
 
         self.speed_var.trace_add("write", _sync_speed)
         self.hold_var.trace_add("write", _sync_hold)
@@ -2877,8 +2915,9 @@ class AutoPianoApp:
             sp.pack(anchor="w", pady=(0, 8))
 
             def validar(_e=None):
+                # v4.33: coma decimal del teclado español: "1,5" = 1.5
                 try:
-                    v = float(sp.get())
+                    v = float(str(sp.get()).strip().replace(",", "."))
                 except (ValueError, tk.TclError):
                     return
                 if is_int:
@@ -2892,8 +2931,13 @@ class AutoPianoApp:
 
             def rueda(e):
                 paso = step if e.delta > 0 else -step
+                # v4.33: lee el texto crudo (var.get() revienta con "1,5")
+                # para que la rueda siga respondiendo con coma en la casilla
+                v = self._leer_var_num(var)
+                if v is None:
+                    return "break"
                 try:
-                    var.set(min(max(float(var.get()) + paso, lo), hi))
+                    var.set(min(max(v + paso, lo), hi))
                 except (ValueError, tk.TclError):
                     pass
                 return "break"
@@ -3343,27 +3387,43 @@ class AutoPianoApp:
         except Exception as e:
             messagebox.showerror("Error", f"No se pudo guardar la configuración:\n{e}")
 
+    def _leer_var_num(self, var):
+        """Número crudo de una Variable de Tk ACEPTANDO COMA decimal
+        (teclado español: '1,5'). speed_var/realism_var son DoubleVar:
+        var.get() lanza TclError con coma, así que antes '1,5' dejaba la
+        velocidad pegada en el valor anterior (y la rueda no respondía).
+        Devuelve None si el texto no es un número."""
+        try:
+            txt = str(self.root.globalgetvar(var._name)).strip()
+        except (tk.TclError, AttributeError, TypeError):
+            return None
+        try:
+            return float(txt.replace(",", "."))
+        except ValueError:
+            return None
+
     def _persist_settings_from_vars(self, *_):
         """Cada vez que cambian velocidad/tecla/realismo (spinbox, +/- o ⚙):
         - con una partitura seleccionada, el cambio va SOLO a SU
           configuración personalizada (lo global queda intacto, así la
           config de una canción no se contagia a la siguiente)
         - sin partitura (pizarrón libre), el cambio es el global
+        v4.33: lee con coma decimal y TOPEA al rango válido — este trace
+        corre con CADA TECLA, así que un '123' transitorio mientras
+        escribís no puede quedar guardado en el JSON.
         """
         if getattr(self, "_aplicando_song", False):
             return          # aplicando la config de otra canción: no escribir
-        try:
-            speed = round(float(self.speed_var.get()), 2)
-        except (ValueError, tk.TclError):
+        speed = self._leer_var_num(self.speed_var)
+        if speed is None:
             return
-        try:
-            hold = int(float(self.hold_var.get()))
-        except (ValueError, tk.TclError):
-            hold = None
-        try:
-            real = round(float(self.realism_var.get()), 1)
-        except (ValueError, tk.TclError):
-            real = None
+        speed = round(min(max(speed, 0.1), 20.0), 2)
+        hold = self._leer_var_num(self.hold_var)
+        if hold is not None:
+            hold = int(min(max(hold, 10.0), 5000.0))
+        real = self._leer_var_num(self.realism_var)
+        if real is not None:
+            real = round(min(max(real, 0.0), 100.0), 1)
         name = getattr(self, "_score_actual", None)
         if name and name in self.scores:
             # SOLO la config de esta canción: la global no se toca
@@ -3473,9 +3533,11 @@ class AutoPianoApp:
         """Muestra el cartel de novedades UNA sola vez por actualización
         (por usuario): guarda en los ajustes la versión para la que ya se
         mostró y, si cambió, lo abre. Si la app arrancó oculta (las suites
-        de test arrancan con withdraw), no abre nada ni gasta el aviso."""
+        de test arrancan con withdraw), no abre nada ni gasta el aviso.
+        v4.33: lo mismo con la ventana MINIMIZADA (state "iconic") — no
+        tiene sentido que aparezca una ventana suelta con la app ikonic."""
         try:
-            if self.root.state() == "withdrawn":
+            if self.root.state() in ("withdrawn", "iconic"):
                 return
         except (tk.TclError, AttributeError):
             return
@@ -5512,6 +5574,12 @@ class AutoPianoApp:
                     time.sleep(0.1)
                 if self.stop_flag:
                     break
+                if self._cambio_pendiente:
+                    # v4.33: MIENTRAS esperaba la vuelta, el usuario pidió
+                    # otra canción con ↑/↓: manda LA SUYA. Si además se
+                    # cargara la de rotación, el cambio se haría DOS veces
+                    # (la de rotación parpadea y la suya pisa al instante).
+                    proximo = None
                 if proximo:
                     # cambiar de partitura EN VIVO: se hace en el hilo de Tk
                     # y el worker espera a que esté cargada antes de seguir
