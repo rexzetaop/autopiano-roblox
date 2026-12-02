@@ -202,6 +202,18 @@ _DWM_LISTO = False
 # vista por el usuario llevan el sello ✨ NUEVO.
 # ======================================================================
 NOVEDADES = [
+    ("4.35", "Teclas globales más seguras", [
+        "Las flechas ↑/↓ globales ya no se 'pegan': si mantenés la "
+        "tecla apretada, Windows la repite sola y eso cambiaba de "
+        "canción a lo loco — ahora cada pulsación cuenta UNA vez "
+        "(soltar y volver a pulsar sí cambia).",
+        "Con Ctrl, Shift, Alt o Win apretados las flechas globales NO "
+        "actúan (misma regla que dentro de la app): Ctrl+↑ en otro "
+        "programa ya no cambia la canción.",
+        "Si se abren DOS copias de la app a la vez (exe + portátil), "
+        "los atajos globales reaccionaban DOS veces; ahora sólo puede "
+        "haber una copia abierta: la segunda avisa y no arranca.",
+    ]),
     ("4.34", "Flechas ↑/↓ arregladas y globales", [
         "Arreglado: en el modo compacto las flechas ↑/↓ no hacían "
         "NADA con el NumLock encendido (el caso normal): la app "
@@ -2420,7 +2432,7 @@ def _posicion_mouse():
 
 
 class AutoPianoApp:
-    VERSION = "4.34"   # bump al hacer cambios: se ve en el título de la ventana
+    VERSION = "4.35"   # bump al hacer cambios: se ve en el título de la ventana
 
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -6038,7 +6050,8 @@ class AutoPianoApp:
         """Teclas del listener global (funcionan con Roblox en primer
         plano): F8/F6/F7 para la reproducción, , / . para la velocidad y
         ↑/↓ para cambiar de canción (v4.34). La app solo ESCUCHA la
-        tecla: nunca la roba ni la reenvía."""
+        tecla: nunca la roba ni la reenvía. v4.35: las flechas además
+        se blindan contra el auto-repeat y contra Ctrl/Shift/Alt/Win."""
         try:
             if key == pkb.Key.f8:
                 self._ui(self.start_play)
@@ -6050,6 +6063,27 @@ class AutoPianoApp:
                 self._ui(self.stop_play)
                 return
             if key in (pkb.Key.up, pkb.Key.down):
+                # (v4.35) anti auto-repeat: mientras la tecla siga
+                # apretada Windows REPITE el evento (~30 por segundo)
+                # y con las flechas "siempre como el F8" eso ciclaría
+                # canciones a lo loco. Sólo cuenta el PRIMER evento de
+                # cada pulsación: on_release la "cierra"; si se pierde
+                # ese release, el lapso de 1.5 s la sanéa solo.
+                ahora = time.monotonic()
+                abiertas = getattr(self, "_glob_abiertas", None)
+                if abiertas is None:
+                    abiertas = self._glob_abiertas = {}
+                ultimo = abiertas.get(key)
+                if ultimo is not None and (ahora - ultimo) < 1.5:
+                    abiertas[key] = ahora   # sigue apretada: seguir
+                                            # ignorando la repetición
+                    return
+                abiertas[key] = ahora
+                # (v4.35) mismos modificadores que el guard local: si
+                # Ctrl/Shift/Alt/Win están bajados no es "una flecha
+                # sola" (en otro programa Ctrl+↑ no debe cambiar nada).
+                if self._glob_modificador_apretado():
+                    return
                 if self._flecha_global_responde():
                     self._ui(self._cancion_paso,
                              -1 if key == pkb.Key.up else 1)
@@ -6059,6 +6093,37 @@ class AutoPianoApp:
                 self._ui(self._velocidad_paso, ch == ",")  # , sube · . baja
         except Exception:
             pass
+
+    def _tecla_global_release(self, key):
+        """(v4.35) El listener global ya no es sólo de pulsaciones:
+        al SOLTAR una flecha se cierra su "pulsación abierta" para que
+        la próxima cuente como nueva (ver anti-repeat en _tecla_global).
+        Si llegara tarde o se perdiera, el lapso de 1.5 s la recupera."""
+        try:
+            abiertas = getattr(self, "_glob_abiertas", None)
+            if abiertas:
+                abiertas.pop(key, None)
+        except Exception:
+            pass
+
+    def _glob_modificador_apretado(self):
+        """(v4.35) ¿Ctrl, Shift, Alt o Win apretados AHORA? El bind
+        local los ve en evt.state; el listener global no recibe state,
+        así que se lee el teclado con GetAsyncKeyState (bit alto 0x8000
+        = bajado). Sin esto, Ctrl+↑ o Shift+↓ en otro programa
+        cambiaban la canción igual que una flecha sola."""
+        try:
+            import ctypes
+            u32 = ctypes.windll.user32
+            # Shift(0x10) Ctrl(0x11) Alt(0x12) y los dos Win(0x5B/0x5C):
+            # Win+↑ maximiza la ventana enfocada, tampoco debe cambiar
+            # la canción.
+            for vk in (0x10, 0x11, 0x12, 0x5B, 0x5C):
+                if u32.GetAsyncKeyState(vk) & 0x8000:
+                    return True
+            return False
+        except Exception:
+            return False
 
     def _flecha_global_responde(self):
         """¿Las flechas ↑/↓ del listener global deben cambiar de canción
@@ -7128,7 +7193,13 @@ class AutoPianoApp:
         def on_press(key):
             self._tecla_global(key)
 
-        listener = pkb.Listener(on_press=on_press)
+        def on_release(key):
+            # v4.35: las flechas necesitan saber cuándo se SUELTAN para
+            # distinguir una pulsación nueva del auto-repeat (ver
+            # _tecla_global / _tecla_global_release).
+            self._tecla_global_release(key)
+
+        listener = pkb.Listener(on_press=on_press, on_release=on_release)
         listener.daemon = True
         listener.start()
 
@@ -7331,11 +7402,81 @@ class AutoPianoApp:
             pass
         self._release_all_held()
         self._stop_practice_listener()
+        _liberar_mutex()          # v4.35: libre para el próximo arranque
         self.root.destroy()
+
+
+# ==========================================================================
+# 🗝 v4.35: una SOLA copia de AutoPiano corriendo a la vez.
+# Con dos copias abiertas (exe + portátil) cada una tenía su propio
+# listener de pynput y TODO atajo global llegaba a las dos: una
+# pulsación de ↑/↓ cambiaba DOS veces de canción y F8 arrancaba las
+# dos. El mutex con nombre en la sesión Local decide cuál existe; lo
+# libera _on_close (así el reinicio de _restart_app y el .bat de la
+# actualización pueden relanzar sin chocar).
+# ==========================================================================
+_MUTEX_HANDLE = None
+_MUTEX_NOMBRE = "Local\\AutoPianoRobloxUnaCopia"
+
+
+def _otra_instancia_abierta():
+    """¿Ya hay OTRA copia de AutoPiano en ejecución? Crea (o abre) el
+    mutex de una-sola-copia: si otro proceso ya lo tiene, devuelve True;
+    si lo creamos nosotros, guardamos el handle y devolvemos False.
+    Sin mutex posible (permisos raros) seguimos como antes: False."""
+    global _MUTEX_HANDLE
+    if _MUTEX_HANDLE is not None:
+        return False                       # esta instancia YA lo tiene
+    try:
+        import ctypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int,
+                                     ctypes.c_wchar_p]
+        k32.CreateMutexW.restype = ctypes.c_void_p
+        h = k32.CreateMutexW(None, 0, _MUTEX_NOMBRE)
+        if not h:
+            return False                   # sin mutex: como antes
+        if ctypes.get_last_error() == 183:     # ERROR_ALREADY_EXISTS
+            k32.CloseHandle(h)             # sólo lo abrimos: no es
+            return True                    # nuestra la otra instancia
+        _MUTEX_HANDLE = h                  # somos LA instancia
+        return False
+    except Exception:
+        return False
+
+
+def _liberar_mutex():
+    """Suelta el mutex de una-sola-copia (si lo tenemos): el próximo
+    arranque —reinicio de la app o .bat de la actualización— puede
+    abrir otra vez. Si no lo tenemos, no hace nada."""
+    global _MUTEX_HANDLE
+    if _MUTEX_HANDLE is None:
+        return
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        k32.CloseHandle.argtypes = [ctypes.c_void_p]
+        k32.CloseHandle.restype = ctypes.c_int
+        k32.CloseHandle(_MUTEX_HANDLE)
+    except Exception:
+        pass
+    _MUTEX_HANDLE = None
 
 
 def main():
     root = tk.Tk()
+    # 🗝 v4.35: con DOS copias abiertas los atajos globales
+    # reaccionaban DOS veces (ver _otra_instancia_abierta).
+    if _otra_instancia_abierta():
+        root.withdraw()
+        messagebox.showinfo(
+            "AutoPiano ya está abierto",
+            "Ya hay una copia de AutoPiano en ejecución.\n\n"
+            "Cerrala antes de abrir otra. Con dos copias abiertas "
+            "los atajos globales (F8, flechas ↑/↓…) reaccionarían "
+            "DOS veces.")
+        root.destroy()
+        return
     # 🗝 v4.24: sin clave vigente no se usa la app (se valida una sola
     # vez al activar; después sólo cheques de fecha local).
     ok, motivo, _ = _activacion_vigente()
