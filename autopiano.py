@@ -8,8 +8,8 @@ Aplicación para reproducir partituras tipo "piano de Roblox".
 - Toca simultáneamente las letras que estén dentro de ( )  -> acordes
 - Ignora símbolos y espacios
 - Velocidad y tiempo de tecla mantenida ajustables en la app
-- Atajos globales: F8 = Iniciar, F6 = Pausar/Continuar, F7 = Detener
-- Flechas ↑/↓ cambian de canción en la ventana y en la barra compacta
+- Atajos globales: F8 = Iniciar, F6 = Pausar/Continuar, F7 = Detener,
+  ↑/↓ = cambiar de canción (funcionan con Roblox u otra ventana enfocada)
 - Analizador de videos: pega links (YouTube, etc.) y extrae la partitura
   de la descripción, subtítulos y comentarios del video
 - Búsqueda de partituras en la web: escribí qué buscás (ej: "raining
@@ -202,6 +202,18 @@ _DWM_LISTO = False
 # vista por el usuario llevan el sello ✨ NUEVO.
 # ======================================================================
 NOVEDADES = [
+    ("4.34", "Flechas ↑/↓ arregladas y globales", [
+        "Arreglado: en el modo compacto las flechas ↑/↓ no hacían "
+        "NADA con el NumLock encendido (el caso normal): la app "
+        "confundía el NumLock con Alt y las bloqueaba. Ahora cambian "
+        "de canción siempre.",
+        "Las flechas ↑/↓ ahora funcionan TAMBIÉN con Roblox (u otra "
+        "ventana) en primer plano, igual que el F8: la app sólo "
+        "escucha la tecla, nunca roba el foco ni la reenvía.",
+        "Dentro de la app siguen las mismas reglas de siempre: en los "
+        "cuadros de texto mueven el cursor y con Ctrl/Shift no molestan "
+        "la multiselección.",
+    ]),
     ("4.33", "Comas, rangos y rotación", [
         "Arreglado: las casillas de velocidad/realismo ya aceptan la "
         "COMA decimal del teclado español (\"1,5\"): antes la casilla "
@@ -232,7 +244,8 @@ NOVEDADES = [
         "Las flechas ↑/↓ se usan CON LA APP ENFOCADA: con Roblox u "
         "otra ventana adelante no actúan (para no molestar en el "
         "juego); con la app adelante funcionan en la ventana grande y "
-        "en la barra compacta.",
+        "en la barra compacta. (Desde la 4.34 también funcionan con "
+        "Roblox enfocado, igual que el F8.)",
     ]),
     ("4.31", "Flechas ↑/↓ para cambiar de canción", [
         "Las flechas ↑ / ↓ cambian de canción en la ventana grande y "
@@ -2407,7 +2420,7 @@ def _posicion_mouse():
 
 
 class AutoPianoApp:
-    VERSION = "4.33"   # bump al hacer cambios: se ve en el título de la ventana
+    VERSION = "4.34"   # bump al hacer cambios: se ve en el título de la ventana
 
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -3074,7 +3087,9 @@ class AutoPianoApp:
                       "esté en primer plano):\n"
                       "F8  →  Iniciar\n"
                       "F6  →  Pausar / Continuar\n"
-                      "F7  →  Detener").pack(anchor="w", pady=(8, 0))
+                      "F7  →  Detener\n"
+                      "↑ ↓  →  Cambiar de canción").pack(anchor="w",
+                                                         pady=(8, 0))
 
         tk.Frame(inner, bg=UI_SEPARADOR, height=1).pack(fill="x",
                                                        pady=(16, 0))
@@ -3910,7 +3925,11 @@ class AutoPianoApp:
             cls = w.winfo_class()
         except Exception:
             return
-        if evt.state & 0x000D:              # Shift(1) / Control(4) / Alt(8)
+        # Shift(0x1) / Control(0x4) / Alt real(0x20000). OJO: en Windows el
+        # bit 0x8 del state es el NUMLOCK, no Alt (el Alt real es 0x20000);
+        # con la máscara vieja 0x000D el NumLock encendido bloqueaba ↑/↓
+        # y en la barra compacta no había cambio alguno (v4.34).
+        if evt.state & (0x1 | 0x4 | 0x20000):
             return                          # multiselección: no molestar
         if cls in ("Entry", "Spinbox", "TCombobox", "Scale", "TScale"):
             return
@@ -6017,8 +6036,9 @@ class AutoPianoApp:
 
     def _tecla_global(self, key):
         """Teclas del listener global (funcionan con Roblox en primer
-        plano): F8/F6/F7 para la reproducción y , / . para la velocidad.
-        La app solo ESCUCHA la tecla: nunca la roba ni la reenvía."""
+        plano): F8/F6/F7 para la reproducción, , / . para la velocidad y
+        ↑/↓ para cambiar de canción (v4.34). La app solo ESCUCHA la
+        tecla: nunca la roba ni la reenvía."""
         try:
             if key == pkb.Key.f8:
                 self._ui(self.start_play)
@@ -6029,11 +6049,39 @@ class AutoPianoApp:
             if key == pkb.Key.f7:
                 self._ui(self.stop_play)
                 return
+            if key in (pkb.Key.up, pkb.Key.down):
+                if self._flecha_global_responde():
+                    self._ui(self._cancion_paso,
+                             -1 if key == pkb.Key.up else 1)
+                return
             ch = getattr(key, "char", None)
             if ch in (",", ".") and self._atajo_velocidad_responde():
                 self._ui(self._velocidad_paso, ch == ",")  # , sube · . baja
         except Exception:
             pass
+
+    def _flecha_global_responde(self):
+        """¿Las flechas ↑/↓ del listener global deben cambiar de canción
+        AHORA? (v4.34) Si el primer plano es una ventana NUESTRA, no
+        hacemos nada aquí: la traba local (bind de la ventana) ya la
+        maneja con todas sus guardas —cuadros de texto, multiselección,
+        etcétera— y así una sola pulsación no da DOS pasos. Con otra
+        ventana enfocada (Roblox, chat…) respondemos SIEMPRE, igual que
+        el F8: la app sólo escucha, nunca roba el foco ni reenvía."""
+        try:
+            import ctypes
+            import os
+            u32 = ctypes.windll.user32
+            fg = u32.GetForegroundWindow()
+            if not fg:
+                return False
+            pid = ctypes.wintypes.DWORD()
+            u32.GetWindowThreadProcessId(fg, ctypes.byref(pid))
+            if pid.value == os.getpid():
+                return False          # nuestra ventana: manda el bind local
+            return True               # Roblox / otra app: como el F8
+        except Exception:
+            return False
 
     def _compacto_vel(self, delta):
         """−/+ de velocidad de la barrita (mismo paso que las teclas + y -:
