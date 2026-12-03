@@ -202,6 +202,17 @@ _DWM_LISTO = False
 # vista por el usuario llevan el sello ✨ NUEVO.
 # ======================================================================
 NOVEDADES = [
+    ("4.37", "Enter para aceptar en la barra", [
+        "En el modo compacto, un clic en la lista de canciones ya NO "
+        "carga la partitura al instante: la deja PENDIENTE (resaltada "
+        "y avisada en la barra con ⏎) y la cargás apretando Enter. "
+        "Un clic accidental ya no cambia de canción ni corta lo que "
+        "está sonando.",
+        "▶ (y el F8) aceptan la pendiente y arrancan directo con ella; "
+        "clic en la canción que ya está cargada (o de nuevo en la "
+        "pendiente) la desmarca. Las flechas ↑/↓ siguen cambiando "
+        "como siempre.",
+    ]),
     ("4.36", "Pizarrón acero oscuro", [
         "La pizarra cambió del verde de fórmica al acero oscuro "
         "#23282f: se liga a la escala de grises de la interfaz (y al "
@@ -2439,7 +2450,7 @@ def _posicion_mouse():
 
 
 class AutoPianoApp:
-    VERSION = "4.36"   # bump al hacer cambios: se ve en el título de la ventana
+    VERSION = "4.37"   # bump al hacer cambios: se ve en el título de la ventana
 
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -2467,6 +2478,7 @@ class AutoPianoApp:
         # mientras suena (la carga el worker en vivo, sin cortar nada)
         self._compacto = None     # ventana de 📌 modo compacto (si está abierta)
         self._compacto_lista = None   # listbox de canciones de la barra
+        self._compacto_pendiente = None  # v4.37: clic sin Enter = pendiente
         self._compacto_vel_lbl = None # rótulo de velocidad de la barra
         self._compacto_rect = None    # posición/tamaño de la barra (x, y, w, h)
         self._compacto_oculta = False  # ¿está escondida por el 👻 fantasma?
@@ -3888,8 +3900,10 @@ class AutoPianoApp:
     def _cancion_paso(self, delta):
         """Flechas ↑/↓ (v4.31): mueve la selección una canción arriba/
         abajo en la lista principal. Si está en MODO ELECCIÓN sólo cambia
-        (carga la partitura, como un clic); si está en MODO PLAY NO se
-        corta: pide el cambio en vivo y el worker sigue con la nueva.
+        (carga la partitura al momento — al contrario del clic en la
+        barra compacta, que desde la 4.37 pide Enter); si está en MODO
+        PLAY NO se corta: pide el cambio en vivo y el worker sigue con la
+        nueva.
         Si ya está en el borde, se queda donde está (no salta al extremo)."""
         lb = self.listbox
         try:
@@ -5450,6 +5464,11 @@ class AutoPianoApp:
             messagebox.showerror("Falta pynput",
                                  "Instala la librería primero:\n\npip install pynput")
             return
+        # v4.37: si hay una canción PENDIENTE (clic en la barra sin
+        # Enter), ▶ la acepta primero y arranca con ella — hay que
+        # hacerlo ANTES de leer el pizarrón, o tocaríamos la vieja.
+        if getattr(self, "_compacto_pendiente", None):
+            self._compacto_aceptar()
         self.board.config(state="disabled")
         self._tag_groups(self.board.get("1.0", "end-1c"))
         if not self.groups:
@@ -5867,6 +5886,13 @@ class AutoPianoApp:
         win.bind("<ButtonPress-1>", _arranca)
         win.bind("<B1-Motion>", _arrastra)
         win.bind("<Escape>", lambda e: self._compacto_cerrar())
+        # v4.37: Enter (o Enter del teclado numérico) acepta la canción
+        # PENDIENTE del clic en la listita. Va en el toplevel: así llega
+        # con foco en cualquier hijo (lista, botones, velocidad) y al
+        # volver "break" no pisa un botón que esté enfocado cuando NO
+        # hay pendiente (ahí devolvemos None y el Enter sigue su curso).
+        win.bind("<Return>", self._compacto_aceptar)
+        win.bind("<KP_Enter>", self._compacto_aceptar)
         # ↑/↓ en cualquier cosa de la barra (título, botones, velocidad):
         # la etiqueta del toplevel es la que llega a todos sus hijos.
         win.bind("<Up>", self._flecha_cancion)
@@ -5908,7 +5934,17 @@ class AutoPianoApp:
                     estado += "  %d/%d" % (min(self.pos, total), total)
             else:
                 estado = "⏹ Listo"
-            self._compacto_lbl.config(text="%s  ·  %s" % (canc, estado))
+            pend = getattr(self, "_compacto_pendiente", None)
+            if pend:
+                # v4.37: aviso de que hay una canción esperando Enter
+                p = pend if len(pend) <= 18 else pend[:17] + "…"
+                self._compacto_lbl.config(
+                    text="%s  ·  %s  ·  ⏎ ENTER: %s" % (canc, estado, p),
+                    fg="#ffe066")          # resaltado en amarillo
+            else:
+                self._compacto_lbl.config(
+                    text="%s  ·  %s" % (canc, estado),
+                    fg=self.colores.get("Texto de acento", "#ffe9c9"))
             b = self._compacto_btns
             b["play"].config(state="disabled" if self.playing else "normal")
             b["pp"].config(state="normal" if self.playing else "disabled",
@@ -5931,6 +5967,7 @@ class AutoPianoApp:
         win = getattr(self, "_compacto", None)
         self._compacto = None
         self._compacto_lista = None
+        self._compacto_pendiente = None   # v4.37: sin barra no hay Enter
         self._compacto_vel_lbl = None
         self._compacto_rect = None
         self._compacto_oculta = False
@@ -6186,7 +6223,11 @@ class AutoPianoApp:
         self._compacto_sincronizar()
 
     def _compacto_sincronizar(self):
-        """Marca en la listita la canción que está activa en la app."""
+        """Marca en la listita la canción que está activa en la app.
+        (v4.37) Reflejar lo CARGADO descarta cualquier pendiente del
+        clic: si la canción cambió por flechas, lista grande o lo que
+        sea, lo que manda es lo que quedó cargado."""
+        self._compacto_pendiente = None
         lb = getattr(self, "_compacto_lista", None)
         if lb is None:
             return
@@ -6203,8 +6244,13 @@ class AutoPianoApp:
             lb.see(idx)
 
     def _compacto_elegir(self, _evt=None):
-        """Clic en la listita de la barra: carga esa canción en la app
-        (igual que si la eligieras en la lista grande)."""
+        """Clic en la listita de la barra (v4.37): ya NO carga la
+        canción al instante — la deja PENDIENTE (resaltada y avisada
+        en el rótulo con ⏎) y Enter (o ▶) la acepta. Así un clic
+        accidental no cambia la partitura ni corta lo que suena.
+        Clic en la que ya está cargada, o de nuevo en la pendiente,
+        desmarca (vuelve a resaltar la cargada). Las flechas ↑/↓
+        siguen cargando al momento, como siempre."""
         lb = getattr(self, "_compacto_lista", None)
         if lb is None:
             return
@@ -6216,13 +6262,43 @@ class AutoPianoApp:
             items = list(self.listbox.get(0, "end"))
             if name not in items:
                 return
-            idx = items.index(name)
+            pend = getattr(self, "_compacto_pendiente", None)
+            if name == getattr(self, "_score_actual", None) or name == pend:
+                # clic en la cargada (no hay nada que aceptar) o de
+                # nuevo en la pendiente (la desmarca)
+                self._compacto_pendiente = None
+                if pend:
+                    self._compacto_sincronizar()   # resalta la cargada
+                return
+            self._compacto_pendiente = name
+        except Exception:
+            pass
+
+    def _compacto_aceptar(self, _evt=None):
+        """Enter en la barra (v4.37): carga la canción PENDIENTE del
+        clic en la listita (igual que el clic la cargaba antes). Si no
+        hay pendiente devuelve None para que el Enter siga su curso
+        normal (activar el botón que tenga foco, etc.); si la hay,
+        devuelve 'break' para que nada más lo consuma."""
+        pend = getattr(self, "_compacto_pendiente", None)
+        if not pend:
+            return None
+        try:
+            items = list(self.listbox.get(0, "end"))
+        except Exception:
+            items = []
+        self._compacto_pendiente = None
+        if pend not in items:
+            return "break"          # la canción ya no existe en la lista
+        try:
+            idx = items.index(pend)
             self.listbox.selection_clear(0, "end")
             self.listbox.selection_set(idx)
             self.listbox.activate(idx)
             self._on_select_score()   # carga partitura + config de la canción
         except Exception:
             pass
+        return "break"
 
     # ======================================================================
     # Teclas con auto-liberación (el hold nunca frena la canción)
