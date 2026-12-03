@@ -141,6 +141,31 @@ def _realce(hex_color, paso=0.18):
     return "#%02x%02x%02x" % (r, g, b)
 
 
+def _mezcla(c1, c2, t):
+    """v4.38: mezcla dos colores '#rrggbb' (t=0 → c1, t=1 → c2).
+    Sirve para el halo oscuro y el destello blanco del visualizador."""
+    try:
+        a = str(c1).lstrip("#")
+        b = str(c2).lstrip("#")
+        if len(a) != 6 or len(b) != 6:
+            return c1
+        t = max(0.0, min(1.0, float(t)))
+        partes = []
+        for i in (0, 2, 4):
+            va = int(a[i:i + 2], 16)
+            vb = int(b[i:i + 2], 16)
+            partes.append("%02x" % int(va + (vb - va) * t))
+        return "#" + "".join(partes)
+    except (TypeError, ValueError):
+        return c1
+
+
+# v4.38: paleta de la llama del rótulo "0 Zero" — 10 frames ≈ 1 s de
+# ciclo a 10 fps (de brasa oscura a blanco rociado y de vuelta)
+_FOGO_ZERO = ("#7a1400", "#c02a00", "#ff5a00", "#ff8c00", "#ffb300",
+              "#ffe066", "#fff8d6", "#ffe066", "#ff8c00", "#ff5a00")
+
+
 def _alegrar_botones(widget):
     """v4.30 (SÓLO visual): manita y realce al pasar el mouse en cada
     botón y casilla. No toca bg, fg, text ni state: nada funcional."""
@@ -191,6 +216,14 @@ DEFAULT_SETTINGS = {
     "ultima_version_vista": "",  # v4.32: última versión para la que se
                                 # mostró el cartel de novedades (una vez
                                 # por actualización, por usuario)
+    # v4.38: 🎵 visualizador neon (overlay flotante sobre la pantalla)
+    "viz_activo": False,    # apagado por defecto: se enciende en ⚙ Ajustes
+    "viz_color": "#00e5ff",  # color neon de barras y chispas
+    "viz_tam": 130,         # diámetro del círculo (px)
+    "viz_vel": 1.0,         # multiplicador de rotación
+    "viz_particulas": True,  # chispas por nota + brillo de fondo
+    "viz_x": -1,            # posición guardada (-1 = aún no se movió)
+    "viz_y": -1,
 }
 _DWM_LISTO = False
 
@@ -202,6 +235,22 @@ _DWM_LISTO = False
 # vista por el usuario llevan el sello ✨ NUEVO.
 # ======================================================================
 NOVEDADES = [
+    ("4.38", "Visualizador neon flotante", [
+        "Nuevo overlay en pantalla: un círculo con barras neón que "
+        "laten con cada nota REAL que toca la app y giran según la "
+        "velocidad de la canción. Suelta chispas con el ritmo y tiene "
+        "un brillo de fondo suave. Se configura en ⚙ Ajustes (color, "
+        "tamaño, rotación y partículas) y se apaga desde ahí.",
+        "El overlay nunca bloquea el juego: los clics pasan de largo "
+        "por donde esté, y una manijita ⋮ al costado sirve para "
+        "arrastrarlo a donde quieras (la posición queda guardada).",
+        "El rótulo del panel izquierdo ahora es \"0 Zero\" con una "
+        "llama parpadeante en paleta fuego (siempre encendida): el 0 "
+        "destella más blanco que el resto del texto.",
+        "Arreglo: el slider de velocidad de la barra podía corregirse "
+        "solo al repintarse (1.25x saltaba a 1.20x) y ese repintado "
+        "posponía el guardado de la configuración de la canción.",
+    ]),
     ("4.37", "Enter para aceptar en la barra", [
         "En el modo compacto, un clic en la lista de canciones ya NO "
         "carga la partitura al instante: la deja PENDIENTE (resaltada "
@@ -654,6 +703,8 @@ _RANGOS_AJUSTES = {
     "long_note_pct": (0, 100),
     "breathe_pct": (0, 100),
     "board_font": (8, 30),
+    "viz_tam": (60, 400),
+    "viz_vel": (0.2, 4.0),
 }
 
 
@@ -2450,7 +2501,7 @@ def _posicion_mouse():
 
 
 class AutoPianoApp:
-    VERSION = "4.37"   # bump al hacer cambios: se ve en el título de la ventana
+    VERSION = "4.38"   # bump al hacer cambios: se ve en el título de la ventana
 
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -2513,6 +2564,25 @@ class AutoPianoApp:
         self._settings_save_id = None
         self._cerrando = False     # True al cerrar: los after() de fondo paran
         self._actualizando = False  # True mientras descarga/reemplaza versión
+        # --- v4.38: 🎵 overlay visualizador neon -------------------------
+        self._pulso_nota = 0.0     # marca de tiempo del último golpe de nota
+        # (la escribe el worker al tocar; el overlay la lee para latir)
+        self._viz_win = None       # ventana del círculo (None = apagado)
+        self._viz_hand = None      # manijita ⋮ para arrastrarlo
+        self._viz_cv = None        # canvas del círculo
+        self._viz_fase = 0.0       # ángulo de rotación actual (rad)
+        self._viz_ult = 0.0        # último tick (para el dt)
+        self._viz_part = []        # partículas vivas [{x, y, vx, vy, …}]
+        self._viz_ult_pulso = 0.0  # para soltar chispas UNA vez por nota
+        self._viz_ult_amb = 0.0    # último destello de fondo ambiental
+        self._viz_id = None        # id del after() del tick
+        self._viz_xy = None        # posición durante el arrastre
+        self._viz_ct_ok = False    # click-through confirmado (v4.38)
+        # --- v4.38: rótulo "0 Zero" con llama SIEMPRE encendida ----------
+        self._zero_f = 0           # frame actual de la paleta fuego
+        self._zero_id = None       # id del after() de la llama (10 fps)
+        self._zero_lbl0 = None     # label del "0" (destella más blanco)
+        self._zero_lblz = None     # label de " Zero"
 
         def _sync_speed(*_):
             # v4.33: lee aceptando coma decimal y topea a 20 en vivo
@@ -2729,8 +2799,23 @@ class AutoPianoApp:
         left = tk.Frame(self.root, bg="#2b2b2b")
         left.pack(side="left", fill="y", padx=8, pady=8)
 
-        tk.Label(left, text="🎵 Partituras", bg="#2b2b2b", fg="#ffffff",
-                 font=("Segoe UI", 13, "bold")).pack(anchor="w", pady=(0, 4))
+        # v4.38: el rótulo es "0 Zero" con llama parpadeante (siempre
+        # encendida): dos labels para que el "0" destelle más blanco
+        zero_row = tk.Frame(left, bg="#2b2b2b")
+        zero_row.pack(anchor="w", pady=(0, 4))
+        self._zero_lbl0 = tk.Label(zero_row, text="0", bg="#2b2b2b",
+                                   fg=_FOGO_ZERO[0],
+                                   font=("Segoe UI", 13, "bold"))
+        self._zero_lbl0.pack(side="left")
+        self._zero_lblz = tk.Label(zero_row, text=" Zero", bg="#2b2b2b",
+                                   fg=_FOGO_ZERO[0],
+                                   font=("Segoe UI", 13, "bold"))
+        self._zero_lblz.pack(side="left")
+        self._zero_f = 0
+        try:
+            self._zero_id = self.root.after(100, self._zero_tick)
+        except tk.TclError:
+            self._zero_id = None
 
         tk.Label(left, text="🔎 Buscar:", bg="#2b2b2b", fg="#aaaaaa",
                  font=("Segoe UI", 9)).pack(anchor="w")
@@ -3478,22 +3563,37 @@ class AutoPianoApp:
         if name and name in self.scores:
             # SOLO la config de esta canción: la global no se toca
             ov = self._song_overrides.setdefault(name, {})
+            antes = (ov.get("speed"), ov.get("hold_ms"), ov.get("realism"))
             ov["speed"] = speed
             if hold is not None:
                 ov["hold_ms"] = hold
             if real is not None:
                 ov["realism"] = real
+            # v4.38: el slider REESCRIBE la variable en CADA pintada (Tk la
+            # revalida contra su resolution aunque el valor no cambie). Sin
+            # este guard, cada repintado cancelaba y re-agendaba el
+            # guardado diferido y éste podía posponerse sin límite.
+            if self._songsave_id and (ov.get("speed"), ov.get("hold_ms"),
+                                      ov.get("realism")) == antes:
+                return
             if self._songsave_id:
                 self.root.after_cancel(self._songsave_id)
             self._songsave_id = self.root.after(800, self._guardar_song_settings)
             return
         # sin canción seleccionada: cambio global
+        antes_g = (self.settings.get("speed"), self.settings.get("hold_ms"),
+                   self.settings.get("realism"))
         self.settings["speed"] = speed
         if hold is not None:
             self.settings["hold_ms"] = hold
         if real is not None:
             self.settings["realism"] = real
-        # guardado diferido (evita escribir el disco en cada tecla)
+        # guardado diferido (evita escribir el disco en cada tecla); ídem
+        # guard v4.38: un repintado con el MISMO valor no pospone nada
+        if self._settings_save_id and (self.settings.get("speed"),
+                                       self.settings.get("hold_ms"),
+                                       self.settings.get("realism")) == antes_g:
+            return
         if self._settings_save_id:
             self.root.after_cancel(self._settings_save_id)
         self._settings_save_id = self.root.after(800, self._save_settings_quiet)
@@ -3567,6 +3667,8 @@ class AutoPianoApp:
         if self.startcursor_var.get() != self.start_at_cursor:
             self.startcursor_var.set(self.start_at_cursor)
         self.board.config(font=("Consolas", int(s["board_font"]), "bold"))
+        # v4.38: reflejar el estado del overlay visualizador (abrir/cerrar)
+        self._viz_sincronizar()
 
     # ======================================================================
     # 🆕 NOVEDADES (v4.32): cartel con el historial COMPLETO de versiones
@@ -3699,7 +3801,7 @@ class AutoPianoApp:
         win = tk.Toplevel(self.root)
         win.title("⚙ Ajustes avanzados")
         _titulo_oscuro(win)
-        win.geometry("460x440")
+        win.geometry("460x620")
         win.configure(bg="#2b2b2b")
         win.grab_set()
 
@@ -3737,6 +3839,116 @@ class AutoPianoApp:
             e.pack(side="right")
             e.insert(0, f"{eff[key]:g}")
             entries[key] = (e, kind, lo, hi)
+
+        # --- 🎵 v4.38: visualizador neon flotante ------------------------
+        vz = tk.LabelFrame(win, text="🎵 Visualizador neon (overlay en "
+                           "pantalla)", bg="#2b2b2b", fg="#7ec8ff",
+                           font=("Segoe UI", 10, "bold"))
+        vz.pack(fill="x", padx=14, pady=(8, 0))
+
+        def viz_guardar(clave, valor, a_disco=True):
+            self.settings[clave] = valor
+            self._viz_sincronizar()     # abrir/cerrar al toque
+            if a_disco:
+                self._save_settings_quiet()
+
+        var_viz = tk.BooleanVar(value=bool(self.settings.get("viz_activo")))
+        tk.Checkbutton(
+            vz, text="Activar el círculo neon flotante en pantalla",
+            variable=var_viz, bg="#2b2b2b", fg="white",
+            activebackground="#2b2b2b", activeforeground="#7ec8ff",
+            selectcolor="#1e1e1e", font=("Segoe UI", 10),
+            command=lambda: viz_guardar("viz_activo", bool(var_viz.get()))
+        ).pack(anchor="w", padx=8, pady=(4, 0))
+
+        fila_c = tk.Frame(vz, bg="#2b2b2b")
+        fila_c.pack(fill="x", padx=8, pady=2)
+        tk.Label(fila_c, text="Color neon:", bg="#2b2b2b", fg="#cccccc",
+                 font=("Segoe UI", 9)).pack(side="left")
+        e_viz = tk.Entry(fila_c, width=9, font=("Consolas", 10))
+        e_viz.pack(side="left", padx=(6, 4))
+        _cv0 = str(self.settings.get("viz_color", "#00e5ff"))
+        e_viz.insert(0, _cv0)
+        sw_viz = tk.Label(fila_c, width=3, bg=_cv0, relief="flat")
+        sw_viz.pack(side="left", padx=(0, 6))
+
+        def viz_color(_e=None):
+            v = e_viz.get().strip()
+            if re.fullmatch(r"#[0-9a-fA-F]{6}", v or ""):
+                sw_viz.config(bg=v)
+                viz_guardar("viz_color", v.lower())
+
+        def viz_elegir():
+            _rgb, hexv = colorchooser.askcolor(
+                color=str(self.settings.get("viz_color", "#00e5ff")),
+                parent=win, title="Color del visualizador")
+            if hexv:
+                e_viz.delete(0, "end")
+                e_viz.insert(0, str(hexv))
+                viz_color()
+
+        e_viz.bind("<Return>", viz_color)
+        e_viz.bind("<FocusOut>", viz_color)
+        tk.Button(fila_c, text="🎨", command=viz_elegir, bg="#3a5a7d",
+                  fg="white", relief="flat", width=2).pack(side="left")
+
+        fila_t = tk.Frame(vz, bg="#2b2b2b")
+        fila_t.pack(fill="x", padx=8, pady=2)
+        tk.Label(fila_t, text="Tamaño:", bg="#2b2b2b", fg="#cccccc",
+                 font=("Segoe UI", 9)).pack(side="left")
+        esc_tam = ttk.Scale(fila_t, from_=60, to=400, length=170,
+                            value=float(self.settings.get("viz_tam", 130)))
+        esc_tam.pack(side="left", fill="x", expand=True, padx=6)
+        lbl_tam = tk.Label(fila_t, text="%d px" % int(self.settings.get(
+            "viz_tam", 130)), bg="#2b2b2b", fg="#e8e8e8", width=6,
+            font=("Segoe UI", 9))
+        lbl_tam.pack(side="left")
+
+        def tam_cambio(_v=None):
+            v = int(round(float(esc_tam.get())))
+            lbl_tam.config(text="%d px" % v)
+            viz_guardar("viz_tam", v, a_disco=False)
+
+        esc_tam.config(command=tam_cambio)
+        esc_tam.bind("<ButtonRelease-1>",
+                     lambda _e: self._save_settings_quiet())
+
+        fila_r = tk.Frame(vz, bg="#2b2b2b")
+        fila_r.pack(fill="x", padx=8, pady=2)
+        tk.Label(fila_r, text="Rotación:", bg="#2b2b2b", fg="#cccccc",
+                 font=("Segoe UI", 9)).pack(side="left")
+        esc_rz = ttk.Scale(fila_r, from_=0.2, to=4.0, length=170,
+                           value=float(self.settings.get("viz_vel", 1.0)))
+        esc_rz.pack(side="left", fill="x", expand=True, padx=6)
+        lbl_rz = tk.Label(fila_r, text="%.1fx" % float(self.settings.get(
+            "viz_vel", 1.0)), bg="#2b2b2b", fg="#e8e8e8", width=6,
+            font=("Segoe UI", 9))
+        lbl_rz.pack(side="left")
+
+        def rz_cambio(_v=None):
+            v = round(float(esc_rz.get()), 1)
+            lbl_rz.config(text="%.1fx" % v)
+            viz_guardar("viz_vel", v, a_disco=False)
+
+        esc_rz.config(command=rz_cambio)
+        esc_rz.bind("<ButtonRelease-1>",
+                    lambda _e: self._save_settings_quiet())
+
+        var_part = tk.BooleanVar(value=bool(self.settings.get(
+            "viz_particulas", True)))
+        tk.Checkbutton(
+            vz, text="Partículas (chispas por nota + brillo de fondo)",
+            variable=var_part, bg="#2b2b2b", fg="#cccccc",
+            activebackground="#2b2b2b", activeforeground="#7ec8ff",
+            selectcolor="#1e1e1e", font=("Segoe UI", 9),
+            command=lambda: viz_guardar("viz_particulas",
+                                        bool(var_part.get()))
+        ).pack(anchor="w", padx=8, pady=(2, 2))
+        tk.Label(vz, text="Los clics pasan de largo por el overlay (nunca "
+                          "te tapa el juego):\narrastralo con la manijita "
+                          "⋮ al costado del círculo.",
+                 bg="#2b2b2b", fg="#888888", font=("Segoe UI", 8),
+                 justify="left").pack(anchor="w", padx=8, pady=(0, 6))
 
         def guardar():
             valores = {}
@@ -3802,6 +4014,20 @@ class AutoPianoApp:
                 val = ov_nuevo.get(key, self.settings[key])
                 e.delete(0, "end")
                 e.insert(0, f"{val:g}")
+            # v4.38: refrescar también los controles del visualizador
+            var_viz.set(bool(self.settings.get("viz_activo")))
+            e_viz.delete(0, "end")
+            e_viz.insert(0, str(self.settings.get("viz_color", "#00e5ff")))
+            sw_viz.config(bg=str(self.settings.get("viz_color",
+                                                   "#00e5ff")))
+            esc_tam.set(float(self.settings.get("viz_tam", 130)))
+            lbl_tam.config(text="%d px" % int(self.settings.get("viz_tam",
+                                                                130)))
+            esc_rz.set(float(self.settings.get("viz_vel", 1.0)))
+            lbl_rz.config(text="%.1fx" % float(self.settings.get("viz_vel",
+                                                                 1.0)))
+            var_part.set(bool(self.settings.get("viz_particulas", True)))
+            self._viz_sincronizar()
             self.lbl_estado.config(text="⚙ Ajustes restablecidos")
 
         row2 = tk.Frame(win, bg="#2b2b2b")
@@ -4494,6 +4720,24 @@ class AutoPianoApp:
             abajo.place(x=0, rely=1.0, relwidth=1.0, height=g, anchor="nw")
         except tk.TclError:
             pass
+
+    # ======================================================================
+    # 🔥 v4.38: rótulo "0 Zero" con llama parpadeante (siempre encendida)
+    # ======================================================================
+    def _zero_tick(self):
+        """Un paso de la llama (~10 fps): la paleta fuego avanza un frame
+        y el '0' destella más blanco que el resto del texto. Se detiene
+        sólo al cerrar la app (no tiene apagador: es parte de la UI)."""
+        if getattr(self, "_cerrando", False):
+            return
+        try:
+            self._zero_f = (getattr(self, "_zero_f", 0) + 1) % len(_FOGO_ZERO)
+            col = _FOGO_ZERO[self._zero_f]
+            self._zero_lbl0.config(fg=_mezcla(col, "#ffffff", 0.55))
+            self._zero_lblz.config(fg=col)
+            self._zero_id = self.root.after(100, self._zero_tick)
+        except (tk.TclError, AttributeError):
+            self._zero_id = None
 
     def _rainbow_iniciar(self):
         """Activa el arcoíris de bordes: muestra el marco y arranca el
@@ -5566,6 +5810,10 @@ class AutoPianoApp:
 
                     var = self.realism  # 0.0 = robot exacto, 1.0 = muy humano
 
+                    # v4.38: marca de RITMO para el overlay visualizador:
+                    # sólo un atributo (el hilo principal lo lee solo)
+                    self._pulso_nota = time.time()
+
                     # --- presión de teclas (SIN bloquear el avance) ------------
                     # cada tecla se suelta sola después de su duración, en un
                     # hilo aparte: la canción avanza a su ritmo normal sin
@@ -5760,6 +6008,355 @@ class AutoPianoApp:
         self.paused = False
 
     # ======================================================================
+    # 🎵 v4.38: VISUALIZADOR NEON FLOTANTE (overlay sobre la pantalla)
+    # Círculo con 12 barras que laten con cada nota REAL (la marca de
+    # tiempo la escribe el worker en _pulso_nota), giran según la
+    # velocidad de la canción y sueltan chispas + brillo de fondo.
+    # Es una ventana APARTE de la barra compacta: click-through (los
+    # clics pasan de largo y nunca se roba nada del juego) + manijita ⋮
+    # para arrastrar. Todo se guarda en ajustes (viz_*): encendido,
+    # color, tamaño, rotación, partículas y posición.
+    # ======================================================================
+    def _viz_tam(self):
+        """Diámetro actual del círculo (dentro de los rangos sanos)."""
+        try:
+            return max(60, min(400, int(self.settings.get("viz_tam", 130))))
+        except (TypeError, ValueError):
+            return 130
+
+    def _viz_color(self):
+        """Color neon configurado (si el JSON vino raro, el default)."""
+        c = str(self.settings.get("viz_color", "#00e5ff")).strip()
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", c):
+            return "#00e5ff"
+        return c.lower()
+
+    def _viz_pos(self, tam):
+        """Posición del overlay: la guardada si existe, o por defecto la
+        esquina superior derecha (con la manijita visible en pantalla)."""
+        try:
+            x = int(self.settings.get("viz_x", -1))
+            y = int(self.settings.get("viz_y", -1))
+        except (TypeError, ValueError):
+            x = y = -1
+        sw = self.root.winfo_screenwidth()
+        sh = self.root.winfo_screenheight()
+        if x < 0 or y < 0:
+            x, y = sw - tam - 24, 150
+        x = max(0, min(x, sw - tam - 20))
+        y = max(0, min(y, sh - 40))
+        return x, y
+
+    def _viz_sincronizar(self):
+        """Abre o cierra el overlay según viz_activo (idempotente:
+        lo llama _apply_settings, los controles de ⚙ y el arranque)."""
+        activo = bool(self.settings.get("viz_activo"))
+        win = getattr(self, "_viz_win", None)
+        abierto = win is not None
+        try:
+            abierto = abierto and bool(win.winfo_exists())
+        except tk.TclError:
+            abierto = False
+        if activo and not abierto:
+            self._viz_abrir()
+        elif not activo and abierto:
+            self._viz_cerrar()
+
+    def _viz_click_through(self, win):
+        """WS_EX_TRANSPARENT: el overlay deja pasar el mouse (nunca
+        bloquea el juego). La manijita ⋮ NO lleva esta marca."""
+        try:
+            import ctypes
+            from ctypes import wintypes
+            u32 = ctypes.windll.user32
+            u32.GetAncestor.argtypes = (wintypes.HWND, wintypes.UINT)
+            u32.GetAncestor.restype = wintypes.HWND
+            # SIN argtypes el HWND de 64 bits se trunca a int y la
+            # llamada falla en silencio (el estilo nunca se aplicaba)
+            u32.GetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int)
+            u32.GetWindowLongW.restype = ctypes.c_long
+            u32.SetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int,
+                                           ctypes.c_long)
+            u32.SetWindowLongW.restype = ctypes.c_long
+            hwnd = u32.GetAncestor(int(win.winfo_id()), 2)   # GA_ROOT
+            if not hwnd:
+                return False
+            GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_TRANSPARENT = -20, 0x80000, 0x20
+            estilo = u32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            previo = u32.SetWindowLongW(hwnd, GWL_EXSTYLE,
+                                        estilo | WS_EX_LAYERED |
+                                        WS_EX_TRANSPARENT)
+            return bool(previo) or (estilo & WS_EX_TRANSPARENT)
+        except Exception:
+            return False
+
+    def _viz_abrir(self):
+        """Crea la ventana del círculo + la manijita ⋮ de arrastre."""
+        if getattr(self, "_cerrando", False):
+            return
+        self._viz_cerrar()
+        tam = self._viz_tam()
+        clave = "#ff00ff"        # color clave: lo que no se dibuja, no se ve
+        x, y = self._viz_pos(tam)
+
+        win = tk.Toplevel(self.root)
+        win.title("AutoPiano visualizador")
+        _titulo_oscuro(win)
+        win.overrideredirect(True)          # sin marco: sólo el círculo
+        win.attributes("-topmost", True)
+        win.configure(bg=clave)
+        win.attributes("-transparentcolor", clave)
+        win.geometry("%dx%d+%d+%d" % (tam, tam, x, y))
+        cv = tk.Canvas(win, width=tam, height=tam, bg=clave,
+                       highlightthickness=0, bd=0)
+        cv.pack()
+        self._viz_win = win
+        self._viz_cv = cv
+        self._viz_fase = 0.0
+        self._viz_ult = time.time()
+        self._viz_part = []
+        self._viz_ult_pulso = 0.0
+        self._viz_ult_amb = time.time()
+        self._viz_xy = None
+        # igual que la barra: fuera de capturas y clics que pasan de largo
+        self._compacto_ocultar_transmision(win)
+        # el click-through sólo agarra DESPUÉS de que Windows mapeó la
+        # ventana (al mappear, Tk reescribe el estilo y lo pisa): forzar
+        # el mapeo primero; si aun así no queda, el tick reintenta.
+        self._viz_ct_ok = False
+        try:
+            win.update_idletasks()
+        except tk.TclError:
+            pass
+        self._viz_ct_ok = self._viz_click_through(win)
+
+        # ---- manijita ⋮ (lo único de la pantalla que acepta mouse) -----
+        hand = tk.Toplevel(self.root)
+        hand.title("AutoPiano visualizador manija")
+        _titulo_oscuro(hand)
+        hand.overrideredirect(True)
+        hand.attributes("-topmost", True)
+        hand.configure(bg="#1e1e1e")
+        hand.attributes("-alpha", 0.75)
+        hand.geometry("16x26+%d+%d" % (x + tam + 2, y + tam // 2 - 13))
+        hlbl = tk.Label(hand, text="⋮", bg="#1e1e1e", fg=self._viz_color(),
+                        font=("Segoe UI", 12, "bold"), cursor="fleur")
+        hlbl.pack(fill="both", expand=True)
+        self._viz_hand = hand
+        self._compacto_ocultar_transmision(hand)
+
+        def arranca(e):
+            try:
+                hand._vx, hand._vy = e.x_root, e.y_root
+                hand._ox = win.winfo_rootx()
+                hand._oy = win.winfo_rooty()
+                hand._ow = int(cv.cget("width"))
+            except tk.TclError:
+                pass
+
+        def arrastra(e):
+            try:
+                ow = getattr(hand, "_ow", tam)
+                nx = hand._ox + (e.x_root - hand._vx)
+                ny = hand._oy + (e.y_root - hand._vy)
+                sw = self.root.winfo_screenwidth()
+                sh = self.root.winfo_screenheight()
+                nx = max(0, min(nx, sw - ow - 20))
+                ny = max(0, min(ny, sh - 40))
+                win.geometry("+%d+%d" % (nx, ny))
+                hand.geometry("+%d+%d" % (nx + ow + 2, ny + ow // 2 - 13))
+                self._viz_xy = (nx, ny)
+            except tk.TclError:
+                pass
+
+        def suelta(_e):
+            xy = getattr(self, "_viz_xy", None)
+            if xy:
+                self.settings["viz_x"] = int(xy[0])
+                self.settings["viz_y"] = int(xy[1])
+                self._save_settings_quiet()
+
+        for w in (hlbl, hand):
+            w.bind("<ButtonPress-1>", arranca)
+            w.bind("<B1-Motion>", arrastra)
+            w.bind("<ButtonRelease-1>", suelta)
+
+        try:
+            self._viz_id = self.root.after(50, self._viz_tick)
+        except tk.TclError:
+            self._viz_id = None
+
+    def _viz_cerrar(self):
+        """Destruye overlay y manijita (si existen) y cancela el tick."""
+        vid = getattr(self, "_viz_id", None)
+        if vid:
+            try:
+                self.root.after_cancel(vid)
+            except Exception:
+                pass
+            self._viz_id = None
+        for attr in ("_viz_hand", "_viz_win"):
+            w = getattr(self, attr, None)
+            setattr(self, attr, None)
+            if w is not None:
+                try:
+                    w.destroy()
+                except tk.TclError:
+                    pass
+        self._viz_cv = None
+        self._viz_part = []
+
+    def _viz_tick(self):
+        """Un paso de la animación (50 ms): repinta o para si cerró."""
+        win = getattr(self, "_viz_win", None)
+        if win is None:
+            return
+        try:
+            if not win.winfo_exists():
+                self._viz_win = None
+                self._viz_cv = None
+                return
+        except tk.TclError:
+            self._viz_win = None
+            self._viz_cv = None
+            return
+        if not getattr(self, "_viz_ct_ok", False):
+            # reintento del click-through hasta que Windows lo confirme
+            self._viz_ct_ok = self._viz_click_through(win)
+        try:
+            self._viz_pintar()
+        except tk.TclError:
+            self._viz_win = None
+            self._viz_cv = None
+            return
+        try:
+            self._viz_id = self.root.after(50, self._viz_tick)
+        except tk.TclError:
+            self._viz_id = None
+            self._viz_win = None
+
+    def _viz_pintar(self):
+        """Dibuja un cuadro: barras neon + partículas. Lee los ajustes
+        EN VIVO, así color/tamaño/rotación cambian al mover el slider."""
+        cv = getattr(self, "_viz_cv", None)
+        win = getattr(self, "_viz_win", None)
+        if cv is None or win is None:
+            return
+        s = self.settings
+        tam = self._viz_tam()
+        color = self._viz_color()
+        try:
+            vel = max(0.2, min(4.0, float(s.get("viz_vel", 1.0))))
+        except (TypeError, ValueError):
+            vel = 1.0
+        partes = bool(s.get("viz_particulas", True))
+        ahora = time.time()
+
+        # tamaño cambiado en ⚙ Ajustes: redimensionar en vivo
+        if int(cv.cget("width")) != tam:
+            gx, gy = win.winfo_rootx(), win.winfo_rooty()
+            win.geometry("%dx%d+%d+%d" % (tam, tam, gx, gy))
+            cv.config(width=tam, height=tam)
+            if self._viz_hand is not None:
+                self._viz_hand.geometry("16x26+%d+%d" %
+                                        (gx + tam + 2, gy + tam // 2 - 13))
+
+        dt = min(0.2, max(0.0, ahora - (self._viz_ult or ahora)))
+        self._viz_ult = ahora
+        jugando = bool(self.playing)
+
+        # --- rotación: sólo suena gira; la velocidad real la acelera -----
+        if jugando:
+            v_nota = max(0.1, min(8.0, float(self.speed)))
+            rad_s = 0.9 * vel * (1.0 + v_nota * 0.30)
+            self._viz_fase = (self._viz_fase + dt * rad_s) % (2 * math.pi)
+
+        # --- pulso: caída exponencial desde la ÚLTIMA nota real ----------
+        dt_pulso = ahora - float(getattr(self, "_pulso_nota", 0.0) or 0.0)
+        decaim = 4.0 * (0.6 + 0.4 * min(4.0, max(0.5, float(self.speed))))
+        c = tam / 2.0
+        r0 = tam * 0.17
+        largo_max = tam * 0.30
+        halo = _mezcla(color, "#000000", 0.55)
+        n_barras = 12
+
+        cv.delete("v")
+        # anillo de base
+        cv.create_oval(c - r0 - 3, c - r0 - 3, c + r0 + 3, c + r0 + 3,
+                       outline=halo, width=1, tags="v")
+        for i in range(n_barras):
+            if jugando:
+                # onda: cada barra recibe el pulso con un poquito de
+                # retraso → la vibración recorre el círculo
+                p = math.exp(-max(0.0, dt_pulso + i * 0.045) * decaim)
+                largo = r0 * 0.35 + largo_max * (0.15 + 0.85 * p)
+                nucleo = _mezcla(color, "#ffffff", 0.55 * p)
+            else:
+                # reposo: bajito y QUIETO (no gira ni late)
+                largo = r0 * 0.55
+                p = 0.0
+                nucleo = color
+            ang = self._viz_fase + i * (2 * math.pi / n_barras)
+            x1 = c + math.cos(ang) * r0
+            y1 = c + math.sin(ang) * r0
+            x2 = c + math.cos(ang) * (r0 + largo)
+            y2 = c + math.sin(ang) * (r0 + largo)
+            cv.create_line(x1, y1, x2, y2, fill=halo, width=5,
+                           capstyle="round", tags="v")
+            cv.create_line(x1, y1, x2, y2, fill=nucleo, width=2,
+                           capstyle="round", tags="v")
+
+        if not partes:
+            return
+
+        # --- chispas: UNA tanda por nota nueva ---------------------------
+        if jugando and self._pulso_nota != self._viz_ult_pulso:
+            self._viz_ult_pulso = self._pulso_nota
+            for _ in range(5):
+                a = random.uniform(0, 2 * math.pi)
+                r = r0 + largo_max * random.uniform(0.3, 1.0)
+                self._viz_part.append({
+                    "x": c + math.cos(a) * r, "y": c + math.sin(a) * r,
+                    "vx": math.cos(a) * random.uniform(30, 90),
+                    "vy": math.sin(a) * random.uniform(30, 90) - 20,
+                    "vida": random.uniform(0.45, 0.8), "max": 0.8,
+                    "t": "chispa"})
+        # --- fondo ambiental: brillo suave flotando (también en reposo) --
+        if ahora - self._viz_ult_amb > 0.5:
+            self._viz_ult_amb = ahora
+            a = random.uniform(0, 2 * math.pi)
+            r = r0 + random.uniform(0, largo_max)
+            self._viz_part.append({
+                "x": c + math.cos(a) * r, "y": c + math.sin(a) * r,
+                "vx": random.uniform(-6, 6),
+                "vy": random.uniform(-14, -4),
+                "vida": random.uniform(0.8, 1.4), "max": 1.4,
+                "t": "fondo"})
+
+        vivas = []
+        for pt in self._viz_part:
+            pt["vida"] -= dt
+            if pt["vida"] <= 0:
+                continue
+            pt["x"] += pt["vx"] * dt
+            pt["y"] += pt["vy"] * dt
+            if pt["t"] == "chispa":
+                pt["vy"] += 60 * dt          # caidita de las chispas
+            vivas.append(pt)
+        self._viz_part = vivas[-70:]         # techo: nunca más de 70
+        for pt in self._viz_part:
+            f = max(0.0, min(1.0, pt["vida"] / pt["max"]))
+            if pt["t"] == "chispa":
+                col = _mezcla(color, "#ffffff", 0.5 * f)
+                rr = 1.2 + 1.6 * f
+            else:
+                col = _mezcla(color, "#ffffff", 0.25)
+                rr = 1.0 + 1.2 * f
+            cv.create_oval(pt["x"] - rr, pt["y"] - rr,
+                           pt["x"] + rr, pt["y"] + rr,
+                           fill=col, outline="", tags="v")
+
+    # ======================================================================
     # 📌 Modo compacto flotante: barrita chica SIEMPRE ENCIMA, para jugar
     # sin que la ventana grande tape el juego. Tiene ▶/⏸/⏹ y un botón
     # para volver a la app completa. Se arrastra con el mouse.
@@ -5856,7 +6453,11 @@ class AutoPianoApp:
                   **estilo_v).pack(side="left", padx=1)
         # el slider es la MISMA variable que la app: cambia al instante
         # (aunque suene) y se guarda con la canción
-        tk.Scale(col, from_=0.1, to=20.0, resolution=0.1,
+        # v4.38: resolution 0.05 (no 0.1): los botones −/+ dan pasos de
+        # 0.25 y 1.25/1.75 NO son múltiplos de 0.1 — al repintarse, Tk
+        # reescribía la variable y la velocidad "se corría sola" (1.25x
+        # saltaba a 1.20x). 0.05 admite todos los valores de 0.1 y de 0.25.
+        tk.Scale(col, from_=0.1, to=20.0, resolution=0.05,
                  orient="horizontal", variable=self.speed_var, showvalue=0,
                  length=150, bg=fondo,
                  fg=self.colores.get("Texto secundario", "#cccccc"),
@@ -7485,6 +8086,10 @@ class AutoPianoApp:
                                            or self._current_score_name() or "")
             self.settings["last_board"] = self.board.get("1.0", "end-1c")[:20000]
             self._save_settings()
+            # v4.38: parar la llama del rótulo "0 Zero"
+            if getattr(self, "_zero_id", None):
+                self.root.after_cancel(self._zero_id)
+                self._zero_id = None
         except Exception:
             pass
         self._release_all_held()
