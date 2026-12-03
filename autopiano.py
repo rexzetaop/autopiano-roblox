@@ -202,6 +202,13 @@ _DWM_LISTO = False
 # vista por el usuario llevan el sello ✨ NUEVO.
 # ======================================================================
 NOVEDADES = [
+    ("4.36", "Pizarrón acero oscuro", [
+        "La pizarra cambió del verde de fórmica al acero oscuro "
+        "#23282f: se liga a la escala de grises de la interfaz (y al "
+        "acero de los botones) en vez de gritar en el medio del panel.",
+        "Es sólo visual: si cambiás colores en 🎨 la pizarra no se "
+        "toca, queda siempre en su tono acero.",
+    ]),
     ("4.35", "Teclas globales más seguras", [
         "Las flechas ↑/↓ globales ya no se 'pegan': si mantenés la "
         "tecla apretada, Windows la repite sola y eso cambiaba de "
@@ -2432,7 +2439,7 @@ def _posicion_mouse():
 
 
 class AutoPianoApp:
-    VERSION = "4.35"   # bump al hacer cambios: se ve en el título de la ventana
+    VERSION = "4.36"   # bump al hacer cambios: se ve en el título de la ventana
 
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -2852,19 +2859,23 @@ class AutoPianoApp:
                      lambda e: self.root.after_idle(self._ajustar_toolbar))
 
         # v4.30: borde plano de 2 px en vez del bisel "groove" de los 90
-        board_wrap = tk.Frame(center, bg="#274e36", bd=0, relief="flat",
+        # v4.36: la pizarra pasa del verde de fórmica al acero oscuro
+        # #23282f: se liga a la escala de grises de la app (y al acero
+        # UI_ACENTO #3b5f7d) sin tocar COLORES_DEFAULT → el barrido de
+        # _aplicar_colores no la pisa (el tono no está en la paleta).
+        board_wrap = tk.Frame(center, bg="#23282f", bd=0, relief="flat",
                               highlightthickness=2,
-                              highlightbackground="#4f3418")
+                              highlightbackground="#14171c")
         board_wrap.pack(fill="both", expand=True)
 
         tk.Label(board_wrap, text="PIZARRÓN  (escribe aquí con el teclado)",
-                 bg="#274e36", fg="#c9b98a",
+                 bg="#23282f", fg="#c9b98a",
                  font=("Georgia", 9, "italic")).pack(pady=(4, 0))
 
-        board_area = tk.Frame(board_wrap, bg="#274e36")
+        board_area = tk.Frame(board_wrap, bg="#23282f")
         board_area.pack(fill="both", expand=True, padx=8, pady=6)
 
-        self.board = tk.Text(board_area, bg="#274e36", fg="#f7f3e3",
+        self.board = tk.Text(board_area, bg="#23282f", fg="#f7f3e3",
                              font=("Consolas", 13, "bold"), wrap="word",
                              state="normal", undo=True, bd=0,
                              highlightthickness=0, spacing3=4, padx=6, pady=3,
